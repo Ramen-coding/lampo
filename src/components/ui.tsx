@@ -14,6 +14,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import {formatSat} from '../cache';
+import type {Profile} from '../lnc/node';
+import {PROFILE_NAME, otherProfile} from '../profile';
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {Glass} from './glass';
 import {colors, isAndroid} from './theme';
@@ -132,7 +134,7 @@ export function TextLink({label, onPress}: {label: string; onPress: () => void})
   );
 }
 
-/** Pillola di vetro con una parola: i comandi in alto ("Chiudi", "Scollega"). */
+/** Pillola di vetro con una parola: i comandi in alto ("Chiudi"). */
 export function PillButton({label, onPress}: {label: string; onPress: () => void}) {
   return (
     <Tap radius={18} accessibilityRole="button" onPress={onPress} hitSlop={10} style={({pressed}) => pressed && s.pressed}>
@@ -143,11 +145,62 @@ export function PillButton({label, onPress}: {label: string; onPress: () => void
   );
 }
 
-/** Titolo della schermata e pillola "Chiudi": uguale in Invia e Ricevi. */
-export function ScreenHeader({title, onClose}: {title: string; onClose: () => void}) {
+/**
+ * Interruttore tra i due profili, in alto nella Home: fulmine = NWC (tutti i giorni),
+ * nodo = LNC (pagamenti più grossi). Tenendolo premuto si scollega il profilo attivo.
+ */
+export function ProfileSwitch({
+  profile,
+  onPress,
+  onLongPress,
+  disabled,
+}: {
+  profile: Profile;
+  onPress: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
+}) {
+  const at = profile === 'nwc' ? 0 : 1;
+  const slide = useRef(new Animated.Value(at)).current;
+  useEffect(() => {
+    Animated.timing(slide, {toValue: at, duration: 160, useNativeDriver: true}).start();
+  }, [at, slide]);
+  const translateX = slide.interpolate({inputRange: [0, 1], outputRange: [0, SEGMENT]});
+  const tint = (p: Profile) => (p === profile ? colors.onFill : colors.muted);
+  return (
+    <Tap
+      radius={18}
+      accessibilityRole="button"
+      accessibilityLabel={`Profilo ${PROFILE_NAME[profile]}`}
+      accessibilityHint={
+        `Passa a ${PROFILE_NAME[otherProfile(profile)]}.` + (onLongPress ? ' Tieni premuto per scollegare.' : '')
+      }
+      onPress={onPress}
+      onLongPress={onLongPress}
+      disabled={disabled}
+      hitSlop={10}
+      style={({pressed}) => [pressed && s.pressed, disabled && s.dimmed]}>
+      <Glass interactive style={s.switch}>
+        <Animated.View style={[s.thumb, {transform: [{translateX}]}]} />
+        <View style={s.segment}>
+          <BoltIcon color={tint('nwc')} />
+        </View>
+        <View style={s.segment}>
+          <NodeIcon color={tint('lnc')} />
+        </View>
+      </Glass>
+    </Tap>
+  );
+}
+
+/** Titolo della schermata, profilo in uso e pillola "Chiudi": uguale in Invia e Ricevi. */
+export function ScreenHeader({title, profile, onClose}: {title: string; profile: Profile; onClose: () => void}) {
   return (
     <View style={s.header}>
-      <Text style={[type.title, {color: colors.text}]}>{title}</Text>
+      <Text style={[type.title, {color: colors.text}]}>
+        {title}
+        <Text style={{color: colors.muted}}> · {PROFILE_NAME[profile]}</Text>
+      </Text>
       <PillButton label="Chiudi" onPress={onClose} />
     </View>
   );
@@ -155,27 +208,27 @@ export function ScreenHeader({title, onClose}: {title: string; onClose: () => vo
 
 export type LinkState = 'connecting' | 'online' | 'offline';
 
-const STATUS: Record<LinkState, {color: string; label: string}> = {
-  online: {color: colors.green, label: 'Nodo collegato'},
-  connecting: {color: colors.amber, label: 'Collegamento al nodo…'},
-  offline: {color: colors.red, label: 'Nodo non raggiungibile'},
+const STATUS: Record<LinkState, {color: string; label: (profile: Profile) => string}> = {
+  online: {color: colors.green, label: p => `${PROFILE_NAME[p]} collegato`},
+  connecting: {color: colors.amber, label: p => `Collegamento ${PROFILE_NAME[p]}…`},
+  offline: {color: colors.red, label: p => `${PROFILE_NAME[p]} non raggiungibile`},
 };
 
-export function StatusLine({state}: {state: LinkState}) {
+export function StatusLine({state, profile}: {state: LinkState; profile: Profile}) {
   return (
     <View style={s.status}>
       <StatusDot state={state} />
-      <Text style={[type.small, {color: colors.muted}]}>{STATUS[state].label}</Text>
+      <Text style={[type.small, {color: colors.muted}]}>{STATUS[state].label(profile)}</Text>
     </View>
   );
 }
 
-/** Lo stato del nodo dentro una pillola di vetro (in alto nella Home). */
-export function StatusPill({state}: {state: LinkState}) {
+/** Profilo in uso e stato del nodo dentro una pillola di vetro (in alto nella Home). */
+export function StatusPill({state, profile}: {state: LinkState; profile: Profile}) {
   return (
-    <Glass style={[s.pill, s.status]} accessibilityLabel={STATUS[state].label}>
+    <Glass style={[s.pill, s.status]} accessibilityLabel={STATUS[state].label(profile)}>
       <StatusDot state={state} />
-      <Text style={s.pillText}>{STATUS[state].label}</Text>
+      <Text style={s.pillText}>{STATUS[state].label(profile)}</Text>
     </Glass>
   );
 }
@@ -200,6 +253,9 @@ function StatusDot({state}: {state: LinkState}) {
   return <Animated.View style={[s.dot, {backgroundColor: STATUS[state].color, opacity: pulse}]} />;
 }
 
+/** Larghezza di ognuna delle due metà dell'interruttore dei profili. */
+const SEGMENT = 42;
+
 const s = StyleSheet.create({
   buttonWrap: {flex: 1},
   // Capsula: stessa forma degli ovali nella barra della Home.
@@ -218,6 +274,10 @@ const s = StyleSheet.create({
   link: {color: colors.muted, textDecorationLine: 'underline'},
   header: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   pill: {height: 36, borderRadius: 18, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center'},
+  // Alto come le pillole; dentro, un cursore alto 30 con raggio 15: curve concentriche.
+  switch: {flexDirection: 'row', height: 36, borderRadius: 18, padding: 3},
+  segment: {width: SEGMENT, height: 30, alignItems: 'center', justifyContent: 'center'},
+  thumb: {position: 'absolute', left: 3, top: 3, width: SEGMENT, height: 30, borderRadius: 15, backgroundColor: colors.thumb},
   pillText: {fontSize: 15, fontWeight: '500', color: colors.text},
   status: {flexDirection: 'row', alignItems: 'center', gap: 8},
   dot: {width: 8, height: 8, borderRadius: 4},
@@ -307,6 +367,27 @@ export function ArrowIcon({direction, size = 18, color = colors.text}: {directio
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </Svg>
+  );
+}
+
+/** Fulmine: il profilo NWC, quello di tutti i giorni. */
+export function BoltIcon({size = 18, color = colors.text}: {size?: number; color?: string}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M13.5 2.5L5 13.6h6L10.5 21.5 19 10.4h-6z" fill={color} stroke={color} strokeWidth={1.4} strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+/** Tre punti collegati: il profilo LNC, diretto al nodo. */
+export function NodeIcon({size = 18, color = colors.text}: {size?: number; color?: string}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M12 5.5L5.5 17.5h13z" stroke={color} strokeWidth={1.8} strokeLinejoin="round" fill="none" />
+      <Circle cx={12} cy={5.5} r={3.2} fill={color} />
+      <Circle cx={5.5} cy={17.5} r={3.2} fill={color} />
+      <Circle cx={18.5} cy={17.5} r={3.2} fill={color} />
     </Svg>
   );
 }

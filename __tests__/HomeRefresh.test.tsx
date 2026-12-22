@@ -13,6 +13,8 @@ jest.mock('react-native-encrypted-storage', () => ({
   removeItem: jest.fn(async () => {}),
 }));
 jest.mock('react-native-image-picker', () => ({launchImageLibrary: jest.fn()}));
+jest.mock('../src/lnc/node', () => ({}));
+jest.mock('@react-native-clipboard/clipboard', () => ({}));
 
 const noop = () => {};
 
@@ -21,6 +23,9 @@ async function renderHome(props: Partial<React.ComponentProps<typeof HomeScreen>
   await ReactTestRenderer.act(async () => {
     tree = ReactTestRenderer.create(
       <HomeScreen
+        profile="lnc"
+        address=""
+        onSwitch={noop}
         link="online"
         balanceSat={1000}
         balanceIsCached={false}

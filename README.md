@@ -4,7 +4,8 @@
 
 Lampo ("lightning" in Italian) is a small, light app that connects your phone to your LND
 node through [Lightning Node Connect](https://docs.lightning.engineering/lightning-network-tools/lightning-terminal/lightning-node-connect)
-(LNC). No open ports, no Tor, no VPN, no custodian.
+(LNC). No open ports, no Tor, no VPN, no custodian. For everyday payments it can also use a
+[Nostr Wallet Connect](https://nwc.dev) (NWC) wallet such as Alby Hub, one tap away.
 
 It is **not a node manager**. It does three things: show your balance, send and receive.
 For channels and everything else, use your node's own tools.
@@ -35,16 +36,31 @@ key, so Play Protect may warn you.
 3. Done. From now on the app opens with Face ID, fingerprint or your phone passcode.
 
 - **Pay:** tap **Invia**, then scan a QR with the camera or paste an invoice, a Lightning
-  Address (`name@domain`) or an LNURL. For large amounts, turn on **Pagamento grosso** to give the
-  node up to 5 minutes to find a route.
+  Address (`name@domain`) or an LNURL. For large amounts on LNC, turn on **Pagamento grosso** to
+  give the node up to 5 minutes to find a route.
 - **Receive:** type an amount and show the QR.
 - **Your QR:** the round QR button keeps an image of your choice (for example the QR of
   your Lightning Address). The first tap picks it from the gallery; after that it opens in
-  a bubble that grows out of the button.
+  a bubble that grows out of the button. If your NWC connection includes a Lightning Address,
+  its QR is there from the start: people can pay you without a new invoice every time.
 - **Balance:** tap it to switch between sats and euros. Pull the home screen down to
   refresh it: if the node does not answer, Lampo reconnects on the spot.
 
 The interface is in Italian for now.
+
+### Two profiles: LNC and NWC
+
+The switch at the top right of the home screen moves between two independent profiles:
+
+- **Node icon, LNC:** your node, directly. No fee cap, good for larger payments.
+- **Bolt icon, NWC:** a wallet service connected over Nostr. It connects almost instantly.
+  In your service (for example Alby Hub) create a connection for Lampo, then scan its QR or
+  paste the `nostr+walletconnect://` code. Allow reading the balance, creating and looking up
+  invoices and sending payments, and set a spending limit you are comfortable with.
+
+Lampo reopens on the last profile you used. Opening the app and switching to a connected
+profile both ask for Face ID, fingerprint or passcode. Press and hold the switch to disconnect
+the current profile.
 
 ## Security
 
@@ -52,8 +68,11 @@ The interface is in Italian for now.
   relays ciphertext.
 - The pairing phrase is used once. After that the app uses keys kept in the iOS Keychain or
   Android encrypted storage.
-- Fees are uncapped and payments can split into up to 128 parts, so they go through. Check
-  the fee shown after each payment.
+- An NWC code is like a password: whoever has it can spend up to the limit set in your service.
+  Lampo keeps it in the same encrypted storage and clears it from the clipboard after pasting.
+  Disconnecting in Lampo does not revoke it: delete the connection in your service too.
+- On LNC, fees are uncapped and payments can split into up to 128 parts, so they go through.
+  On NWC the service decides routes and fees. Check the fee shown after each payment.
 - LNURL and Lightning Addresses are only contacted over https.
 
 ## Build it yourself

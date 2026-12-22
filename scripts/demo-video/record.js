@@ -1,3 +1,4 @@
+/* global render, DURATION -- definite nella pagina demo.html */
 const {chromium} = require('playwright');
 const fs = require('fs'), path = require('path'), {spawn} = require('child_process');
 const dir = __dirname;

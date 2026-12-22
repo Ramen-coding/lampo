@@ -3,9 +3,11 @@
  */
 
 import React from 'react';
-import {Image} from 'react-native';
+import {Image, Text} from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import ReactTestRenderer from 'react-test-renderer';
 import {HomeScreen} from '../src/screens/HomeScreen';
+import {classifyInput} from '../src/lnc/lightningAddress';
 
 const mockStore: Record<string, string> = {};
 jest.mock('react-native-encrypted-storage', () => ({
@@ -17,6 +19,9 @@ jest.mock('react-native-encrypted-storage', () => ({
     delete mockStore[k];
   }),
 }));
+
+jest.mock('../src/lnc/node', () => ({isDemo: () => false}));
+jest.mock('@react-native-clipboard/clipboard', () => ({setString: jest.fn()}));
 
 const mockLaunch = jest.fn();
 jest.mock('react-native-image-picker', () => ({
@@ -34,11 +39,14 @@ afterEach(async () => {
   });
 });
 
-async function renderHome() {
+async function renderHome(profile: 'lnc' | 'nwc' = 'lnc', address = '') {
   let tree!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     tree = ReactTestRenderer.create(
       <HomeScreen
+        profile={profile}
+        address={address}
+        onSwitch={noop}
         link="offline"
         balanceSat={1000}
         balanceIsCached={false}
@@ -95,4 +103,25 @@ test('galleria annullata: non si salva e non si mostra niente', async () => {
   await ReactTestRenderer.act(async () => qrButton(tree).props.onPress());
   expect(shownQr(tree)).toEqual([]);
   expect(mockStore.home_qr_image_v1).toBeUndefined();
+});
+
+test('NWC con un indirizzo Lightning: il QR c’è già e porta a quell’indirizzo', async () => {
+  const tree = await renderHome('nwc', 'mario@esempio.it');
+  await ReactTestRenderer.act(async () => qrButton(tree).props.onPress());
+  expect(mockLaunch).not.toHaveBeenCalled();
+  expect(classifyInput(tree.root.findByType(QRCode).props.value)).toEqual({
+    kind: 'lnurl',
+    url: 'https://esempio.it/.well-known/lnurlp/mario',
+  });
+  expect(tree.root.findAllByType(Text).some(t => t.props.children === 'mario@esempio.it')).toBe(true);
+});
+
+test('ogni profilo ha il suo QR: quello di LNC non compare in NWC', async () => {
+  mockStore.home_qr_image_v1 = 'data:image/png;base64,TE5D';
+  mockLaunch.mockResolvedValue({assets: [{base64: 'TldD', type: 'image/png'}]});
+  const tree = await renderHome('nwc');
+  await ReactTestRenderer.act(async () => qrButton(tree).props.onPress());
+  expect(shownQr(tree)).toEqual(['data:image/png;base64,TldD']);
+  expect(mockStore.home_qr_image_v1).toBe('data:image/png;base64,TE5D');
+  expect(mockStore.home_qr_image_nwc_v1).toBe('data:image/png;base64,TldD');
 });

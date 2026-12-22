@@ -39,7 +39,7 @@ export async function payInvoice(_inv: DecodedInvoice, amountSat: number): Promi
     throw new Error('Saldo insufficiente nei canali.');
   }
   balanceSat -= amountSat + feeSat;
-  return {feeSat};
+  return {kind: 'paid', feeSat};
 }
 
 export async function createInvoice(amountSat: number): Promise<CreatedInvoice> {

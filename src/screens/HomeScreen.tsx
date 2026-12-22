@@ -13,7 +13,7 @@ import {
 import {
   ArrowIcon,
   LinkState,
-  PillButton,
+  ProfileSwitch,
   QrIcon,
   StatusPill,
   Tap,
@@ -23,7 +23,8 @@ import {
 } from '../components/ui';
 import { Glass } from '../components/glass';
 import { QrBubble } from '../components/QrBubble';
-import { formatSat, formatTime } from '../cache';
+import { formatSat, formatWhen } from '../cache';
+import type { Profile } from '../lnc/node';
 import { clearQrImage, pickQrImage, readQrImage } from '../qrImage';
 import {
   Price,
@@ -38,6 +39,9 @@ import {
 } from '../price';
 
 type Props = {
+  profile: Profile;
+  /** Lightning Address del profilo, oppure ''. */
+  address: string;
   link: LinkState;
   balanceSat: number | null;
   balanceIsCached: boolean;
@@ -47,6 +51,8 @@ type Props = {
   onPullRefresh: () => Promise<void>;
   onSend: () => void;
   onReceive: () => void;
+  /** Passa all'altro profilo. */
+  onSwitch: () => void;
   onUnpair: () => void;
 };
 
@@ -137,7 +143,7 @@ export function HomeScreen(p: Props) {
       : !price
       ? '€ · cambio non disponibile'
       : priceIsOld
-      ? `€ · cambio delle ${formatTime(price.at)}`
+      ? `€ · cambio ${formatWhen(price.at)}`
       : '€';
 
   // Trascinando giù si aggiorna il saldo: la rotellina resta almeno un attimo,
@@ -173,19 +179,20 @@ export function HomeScreen(p: Props) {
       : 'Mostra il saldo in sat';
 
   // Tasto centrale: il QR personale, un'immagine scelta dalla galleria che resta salvata.
+  // Se il profilo ha un indirizzo Lightning il suo QR c'è già, senza scegliere niente.
   const [qr, setQr] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const picking = useRef(false);
 
   useEffect(() => {
-    readQrImage().then(setQr);
-  }, []);
+    readQrImage(p.profile).then(setQr);
+  }, [p.profile]);
 
   async function chooseQr() {
     if (picking.current) return;
     picking.current = true;
     try {
-      const uri = await pickQrImage();
+      const uri = await pickQrImage(p.profile);
       if (uri) {
         setQr(uri);
         setQrOpen(true);
@@ -200,10 +207,10 @@ export function HomeScreen(p: Props) {
     }
   }
 
-  /** Con un QR già salvato lo mostra; la prima volta apre la galleria per aggiungerlo. */
+  /** Mostra il QR salvato o quello dell'indirizzo; se non c'è niente apre la galleria. */
   async function openQr() {
-    const saved = qr ?? (await readQrImage());
-    if (saved) {
+    const saved = qr ?? (await readQrImage(p.profile));
+    if (saved || p.address) {
       setQr(saved);
       setQrOpen(true);
     } else {
@@ -212,13 +219,16 @@ export function HomeScreen(p: Props) {
   }
 
   function confirmRemoveQr() {
-    Alert.alert('Rimuovere il QR?', 'Potrai aggiungerne un altro dalla galleria.', [
+    const after = p.address
+      ? 'Tornerà il QR del tuo indirizzo Lightning.'
+      : 'Potrai aggiungerne un altro dalla galleria.';
+    Alert.alert('Rimuovere il QR?', after, [
       { text: 'Annulla', style: 'cancel' },
       {
         text: 'Rimuovi',
         style: 'destructive',
         onPress: () => {
-          clearQrImage();
+          clearQrImage(p.profile);
           setQr(null);
           setQrOpen(false);
         },
@@ -227,9 +237,19 @@ export function HomeScreen(p: Props) {
   }
 
   function confirmUnpair() {
+    const [title, text] =
+      p.profile === 'nwc'
+        ? [
+            'Scollegare NWC?',
+            'Per ricollegarti dovrai incollare un codice nuovo. Quello attuale resta valido finché non lo elimini anche nel tuo servizio NWC.',
+          ]
+        : [
+            'Scollegare LNC?',
+            'Dovrai creare una nuova sessione in Lightning Terminal per ricollegarti.',
+          ];
     Alert.alert(
-      'Scollegare il nodo?',
-      'Dovrai creare una nuova sessione in Lightning Terminal per ricollegarti.',
+      title,
+      text,
       [
         { text: 'Annulla', style: 'cancel' },
         { text: 'Scollega', style: 'destructive', onPress: p.onUnpair },
@@ -257,8 +277,12 @@ export function HomeScreen(p: Props) {
         }
       >
         <View style={s.top}>
-          <StatusPill state={p.link} />
-          <PillButton label="Scollega" onPress={confirmUnpair} />
+          <StatusPill state={p.link} profile={p.profile} />
+          <ProfileSwitch
+            profile={p.profile}
+            onPress={p.onSwitch}
+            onLongPress={confirmUnpair}
+          />
         </View>
 
         {/* Il saldo è l'unico elemento "forte" della schermata. */}
@@ -313,7 +337,7 @@ export function HomeScreen(p: Props) {
           <View style={s.note}>
             {p.balanceIsCached && p.balanceAt ? (
               <Text style={[type.small, { color: colors.muted }]}>
-                Ultimo saldo delle {formatTime(p.balanceAt)}
+                Ultimo saldo {formatWhen(p.balanceAt)}
               </Text>
             ) : null}
           </View>
@@ -333,7 +357,7 @@ export function HomeScreen(p: Props) {
           radius={28}
           accessibilityRole="button"
           accessibilityLabel={
-            qr ? 'Mostra il mio QR' : 'Aggiungi un QR dalla galleria'
+            qr || p.address ? 'Mostra il mio QR' : 'Aggiungi un QR dalla galleria'
           }
           onPress={openQr}
           hitSlop={8}
@@ -350,9 +374,10 @@ export function HomeScreen(p: Props) {
         />
       </Glass>
 
-      {qrOpen && qr ? (
+      {qrOpen && (qr || p.address) ? (
         <QrBubble
           uri={qr}
+          address={p.address}
           onChange={chooseQr}
           onRemove={confirmRemoveQr}
           onClose={() => setQrOpen(false)}

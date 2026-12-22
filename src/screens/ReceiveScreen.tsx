@@ -4,15 +4,22 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import QRCode from 'react-native-qrcode-svg';
 import {AmountInput, Button, ScreenHeader, Stage, SuccessBadge, colors, field, type} from '../components/ui';
 import {KeyboardFrame} from '../components/KeyboardFrame';
-import {createInvoice, parseAmount, watchInvoice} from '../lnc/node';
+import {Profile, createInvoice, parseAmount, watchInvoice} from '../lnc/node';
 import {formatSat} from '../cache';
 
 type Step =
   | {kind: 'amount'}
   | {kind: 'waiting'; invoice: string; amount: number}
-  | {kind: 'paid'; amount: number};
+  | {kind: 'paid'; amount: number}
+  | {kind: 'expired'; amount: number};
 
-export function ReceiveScreen({onClose, onReceived}: {onClose: () => void; onReceived: () => void}) {
+type Props = {
+  profile: Profile;
+  onClose: () => void;
+  onReceived: () => void;
+};
+
+export function ReceiveScreen({profile, onClose, onReceived}: Props) {
   const [step, setStep] = useState<Step>({kind: 'amount'});
   const [amountText, setAmountText] = useState('');
   const [memo, setMemo] = useState('');
@@ -21,9 +28,16 @@ export function ReceiveScreen({onClose, onReceived}: {onClose: () => void; onRec
   const [copied, setCopied] = useState(false);
 
   const stopWatching = useRef<(() => void) | null>(null);
+  const closed = useRef(false);
 
   // Chiudendo la schermata si smette di controllare la fattura.
-  useEffect(() => () => stopWatching.current?.(), []);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      stopWatching.current?.();
+    };
+  }, []);
 
   const amount = parseAmount(amountText);
 
@@ -32,12 +46,19 @@ export function ReceiveScreen({onClose, onReceived}: {onClose: () => void; onRec
     setError('');
     try {
       const created = await createInvoice(amount, memo.trim());
+      // Schermata chiusa mentre il nodo rispondeva: nessuno fermerebbe più i controlli.
+      if (closed.current) return;
       const invoice = created.paymentRequest;
+      setCopied(false);
       setStep({kind: 'waiting', invoice, amount});
-      stopWatching.current = watchInvoice(created, sat => {
-        setStep({kind: 'paid', amount: sat || amount});
-        onReceived();
-      });
+      stopWatching.current = watchInvoice(
+        created,
+        sat => {
+          setStep({kind: 'paid', amount: sat || amount});
+          onReceived();
+        },
+        () => setStep({kind: 'expired', amount}),
+      );
     } catch (e: any) {
       setError(e?.message ?? 'Non è stato possibile creare la richiesta.');
     } finally {
@@ -53,7 +74,7 @@ export function ReceiveScreen({onClose, onReceived}: {onClose: () => void; onRec
   return (
     // Lo spazio del tastierino è riservato da subito: il contenuto compare già al suo posto.
     <KeyboardFrame kind={step.kind === 'amount' ? 'number' : null} style={s.root}>
-      <ScreenHeader title="Ricevi" onClose={onClose} />
+      <ScreenHeader title="Ricevi" profile={profile} onClose={onClose} />
 
       {step.kind === 'amount' && (
         <View style={s.fill}>
@@ -113,6 +134,20 @@ export function ReceiveScreen({onClose, onReceived}: {onClose: () => void; onRec
           </View>
         </View>
       )}
+
+      {step.kind === 'expired' && (
+        <View style={s.body}>
+          <View style={s.center}>
+            <Text style={[type.title, {color: colors.text}]}>Richiesta scaduta</Text>
+            <Text style={[type.body, s.expired]}>
+              Nessuno ha pagato i {formatSat(step.amount)} sat entro un’ora. Questo QR non vale più.
+            </Text>
+          </View>
+          <View style={s.row}>
+            <Button label="Nuova richiesta" onPress={() => setStep({kind: 'amount'})} />
+          </View>
+        </View>
+      )}
     </KeyboardFrame>
   );
 }
@@ -127,6 +162,7 @@ const s = StyleSheet.create({
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2},
   amount: {alignItems: 'center', gap: 2},
   memo: {...field, flex: 1},
+  expired: {color: colors.muted, textAlign: 'center', marginTop: 8},
   waitingAmount: {color: colors.text, marginTop: 20},
   qr: {padding: 16, backgroundColor: '#FFFFFF', borderRadius: 28},
 });

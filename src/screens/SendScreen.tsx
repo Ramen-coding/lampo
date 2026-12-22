@@ -18,7 +18,16 @@ import {
   field,
   type,
 } from '../components/ui';
-import {DecodedInvoice, PAYMENT_TIMEOUT_S, decodeInvoice, isDemo, parseAmount, payInvoice} from '../lnc/node';
+import {
+  DecodedInvoice,
+  PAYMENT_TIMEOUT_S,
+  Profile,
+  checkPayment,
+  decodeInvoice,
+  isDemo,
+  parseAmount,
+  payInvoice,
+} from '../lnc/node';
 import {PayRequest, classifyInput, fetchInvoice, resolveAddress, resolveLnurl} from '../lnc/lightningAddress';
 import {formatSat} from '../cache';
 
@@ -28,15 +37,18 @@ type Step =
   | {kind: 'confirm'; inv: DecodedInvoice}
   | {kind: 'address'; req: PayRequest}
   | {kind: 'paying'; amount: number}
-  | {kind: 'done'; amount: number; feeSat: number}
+  | {kind: 'done'; amount: number; feeSat: number | null}
+  // Il telefono non sa com'è finita: mai proporre "Riprova", si potrebbe pagare due volte.
+  | {kind: 'unknown'; inv: DecodedInvoice; amount: number}
   | {kind: 'error'; message: string};
 
 type Props = {
+  profile: Profile;
   onClose: () => void;
   onPaid: () => void;
 };
 
-export function SendScreen({onClose, onPaid}: Props) {
+export function SendScreen({profile, onClose, onPaid}: Props) {
   const [step, setStep] = useState<Step>({kind: 'input'});
   const [text, setText] = useState('');
   const [amountText, setAmountText] = useState('');
@@ -110,8 +122,12 @@ export function SendScreen({onClose, onPaid}: Props) {
     payingRef.current = true;
     setStep({kind: 'paying', amount});
     try {
-      const {feeSat} = await payInvoice(invoice, amount, big ? 'big' : 'normal');
-      setStep({kind: 'done', amount, feeSat});
+      const result = await payInvoice(invoice, amount, big ? 'big' : 'normal');
+      if (result.kind === 'paid') {
+        setStep({kind: 'done', amount, feeSat: result.feeSat});
+      } else {
+        setStep({kind: 'unknown', inv: invoice, amount});
+      }
       onPaid();
     } catch (e: any) {
       setStep({kind: 'error', message: e?.message ?? 'Pagamento non riuscito.'});
@@ -142,12 +158,39 @@ export function SendScreen({onClose, onPaid}: Props) {
     await pay(inv, amount);
   }
 
+  /** Esito rimasto in sospeso: si richiede al nodo com'è finita. */
+  async function recheck(inv: DecodedInvoice, amount: number) {
+    setBusy(true);
+    setInputError('');
+    try {
+      const result = await checkPayment(inv);
+      if (result.kind === 'paid') {
+        setStep({kind: 'done', amount, feeSat: result.feeSat});
+        onPaid();
+      } else if (result.kind === 'failed') {
+        setStep({kind: 'error', message: result.message});
+      } else {
+        setInputError('Non c’è ancora un esito definitivo. Ricontrolla tra poco.');
+      }
+    } catch (e: any) {
+      setInputError(e?.message ?? 'Il nodo non risponde.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function restart() {
     setText('');
     setAmountText('');
     setInputError('');
     setStep({kind: 'input'});
   }
+
+  /** Importo scritto ma fuori dai limiti del destinatario. */
+  const outOfRange = (req: PayRequest) => {
+    const n = parseAmount(amountText);
+    return n > 0 && (n < req.minSat || n > req.maxSat);
+  };
 
   // Quale tastiera usa il passo corrente: testo per la fattura, numeri per l'importo libero.
   const keyboard: KeyboardKind | null =
@@ -160,7 +203,7 @@ export function SendScreen({onClose, onPaid}: Props) {
   return (
     // Lo spazio della tastiera è riservato da subito: il contenuto compare già al suo posto.
     <KeyboardFrame kind={keyboard} style={s.root}>
-      <ScreenHeader title="Invia" onClose={onClose} />
+      <ScreenHeader title="Invia" profile={profile} onClose={onClose} />
 
       {step.kind === 'input' && (
         <View style={s.fill}>
@@ -227,7 +270,8 @@ export function SendScreen({onClose, onPaid}: Props) {
               <Text style={[type.body, s.description]}>{step.inv.description}</Text>
             ) : null}
           </View>
-          <BigToggle value={big} onChange={setBig} />
+          {/* Con NWC tempi e frazionamento li decide il servizio: non c'è niente da scegliere. */}
+          {profile === 'lnc' ? <BigToggle value={big} onChange={setBig} /> : null}
           <View style={s.row}>
             <Button
               label="Paga"
@@ -247,13 +291,17 @@ export function SendScreen({onClose, onPaid}: Props) {
             {step.req.description && step.req.description !== `Pagamento a ${step.req.address}` ? (
               <Text style={[type.small, s.hint]}>{step.req.description}</Text>
             ) : null}
-            <Text style={[type.small, s.hint, s.range]}>
+            <Text style={[type.small, s.hint, s.range, outOfRange(step.req) && {color: colors.red}]}>
               Da {formatSat(step.req.minSat)} a {formatSat(step.req.maxSat)} sat
             </Text>
           </View>
-          <BigToggle value={big} onChange={setBig} />
+          {profile === 'lnc' ? <BigToggle value={big} onChange={setBig} /> : null}
           <View style={s.row}>
-            <Button label="Paga" onPress={() => payAddress(step.req)} disabled={!parseAmount(amountText)} />
+            <Button
+              label="Paga"
+              onPress={() => payAddress(step.req)}
+              disabled={!parseAmount(amountText) || outOfRange(step.req)}
+            />
           </View>
         </View>
       )}
@@ -280,12 +328,30 @@ export function SendScreen({onClose, onPaid}: Props) {
             <Text style={[type.title, {color: colors.green}]}>Pagato</Text>
             <Text style={[type.balance, {color: colors.text}]}>{formatSat(step.amount)}</Text>
             <Text style={[type.body, {color: colors.muted}]}>sat</Text>
-            <Text style={[type.small, s.hint, s.fee]}>
-              Commissione {formatSat(step.feeSat)} sat
-            </Text>
+            {step.feeSat === null ? null : (
+              <Text style={[type.small, s.hint, s.fee]}>
+                Commissione {formatSat(step.feeSat)} sat
+              </Text>
+            )}
           </View>
           <View style={s.row}>
             <Button label="Fatto" onPress={onClose} />
+          </View>
+        </View>
+      )}
+
+      {step.kind === 'unknown' && (
+        <View style={s.fill}>
+          <View style={s.center}>
+            <Text style={[type.title, {color: colors.text}]}>Esito da verificare</Text>
+            <Text style={[type.body, s.hint, s.progress]}>
+              Il nodo non ha confermato in tempo il pagamento di {formatSat(step.amount)} sat, che potrebbe
+              essere riuscito. Non rifarlo finché non conosci l’esito.
+            </Text>
+            {inputError ? <Text style={[type.small, s.failure, s.progress]}>{inputError}</Text> : null}
+          </View>
+          <View style={s.row}>
+            <Button label="Controlla di nuovo" onPress={() => recheck(step.inv, step.amount)} loading={busy} />
           </View>
         </View>
       )}

@@ -31,3 +31,50 @@ printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\
 # di ogni richiesta (fatture, importi): si lasciano solo mailbox e nome della chiamata.
 KT="$DIR/android/src/main/java/com/lnc-rn/LncModule.kt"
 perl -0pi -e 's/"called with connectPhrase: " \+ connectPhrase\s*\+ " and mailboxServerAddr: "/"mailboxServerAddr: "/; s/"called with route: " \+ route\s*\+ " and requestData: " \+ requestData/"route: " + route/' "$KT"
+
+# A ogni ricollegamento automatico (rete caduta e tornata) il client Go rimanda chiave e dati
+# di accesso, cioè richiama lo stesso callback. React Native ne accetta una chiamata sola e
+# alla seconda chiude l'app ("Callback arg cannot be called more than once"): dalla seconda
+# in poi si ignora. I dati sono gli stessi già ricevuti, non si perde niente.
+cat > "$DIR/ios/Callback.mm" <<'OBJC'
+// Sostituito da scripts/fetch-lnc.sh: il callback di React Native si usa una volta sola.
+#import "Callback.h"
+#import <React/RCTEventEmitter.h>
+
+@implementation Callback
+
+-(void)setCallback:(RCTResponseSenderBlock)callback {
+    self.rnCallback = callback;
+}
+
+-(void)sendResult:(NSString *)data {
+    RCTResponseSenderBlock callback;
+    @synchronized (self) {
+        callback = self.rnCallback;
+        self.rnCallback = nil;
+    }
+    if (callback) callback(@[data ?: @""]);
+}
+
+@end
+OBJC
+cat > "$DIR/android/src/main/java/com/lnc-rn/AndroidCallback.kt" <<'KOTLIN'
+// Sostituito da scripts/fetch-lnc.sh: il callback di React Native si usa una volta sola.
+package engineering.lightning.lnc.mobile.rn
+
+import com.facebook.react.bridge.Callback
+import java.util.concurrent.atomic.AtomicReference
+import mobile.NativeCallback
+
+class AndroidCallback : NativeCallback {
+    private val rnCallback = AtomicReference<Callback?>()
+
+    override fun sendResult(data: String) {
+        rnCallback.getAndSet(null)?.invoke(data)
+    }
+
+    fun setCallback(callback: Callback) {
+        rnCallback.set(callback)
+    }
+}
+KOTLIN

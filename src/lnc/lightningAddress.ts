@@ -6,6 +6,7 @@
  *  2. GET callback?amount=<msat>                     -> fattura BOLT11 ("pr")
  *  3. la fattura si paga come tutte le altre, dopo aver controllato l'importo.
  */
+import {bytesToText, decodeBech32, encodeBech32, wordsToBytes} from './bech32';
 import {isDemo} from './node';
 
 export type PaymentInput =
@@ -14,54 +15,25 @@ export type PaymentInput =
   | {kind: 'lnurl'; url: string}
   | {kind: 'unknown'};
 
-// --- bech32 (BIP-173), solo decodifica: serve per i link "lnurl1…" ---
-/* eslint-disable no-bitwise -- il checksum bech32 lavora sui bit */
-const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
-
-function polymod(values: number[]): number {
-  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
-  let chk = 1;
-  for (const v of values) {
-    const top = chk >>> 25;
-    chk = ((chk & 0x1ffffff) << 5) ^ v;
-    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GEN[i];
-  }
-  return chk;
-}
-
 /** "lnurl1…" -> URL in chiaro; null se la stringa non è un bech32 valido. */
 export function decodeLnurl(bech: string): string | null {
-  const str = bech.toLowerCase();
-  const pos = str.lastIndexOf('1');
-  if (pos < 1 || str.slice(0, pos) !== 'lnurl') return null;
-  const data: number[] = [];
-  for (const ch of str.slice(pos + 1)) {
-    const v = CHARSET.indexOf(ch);
-    if (v < 0) return null;
-    data.push(v);
-  }
-  const hrp = str.slice(0, pos);
-  const expanded = [...[...hrp].map(c => c.charCodeAt(0) >> 5), 0, ...[...hrp].map(c => c.charCodeAt(0) & 31)];
-  if (data.length < 6 || polymod([...expanded, ...data]) !== 1) return null;
-  // da gruppi di 5 bit a byte
-  let acc = 0;
-  let bits = 0;
-  const bytes: number[] = [];
-  for (const v of data.slice(0, -6)) {
-    acc = (acc << 5) | v;
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((acc >> bits) & 0xff);
-    }
-  }
-  try {
-    return decodeURIComponent(bytes.map(b => '%' + b.toString(16).padStart(2, '0')).join(''));
-  } catch {
-    return null;
-  }
+  const decoded = decodeBech32(bech);
+  return decoded?.hrp === 'lnurl' ? bytesToText(wordsToBytes(decoded.words)) : null;
 }
-/* eslint-enable no-bitwise */
+
+/** Dove il servizio di un indirizzo nome@dominio risponde (LUD-16). */
+function addressUrl(address: string): string {
+  const [name, domain] = address.split('@');
+  return `https://${domain}/.well-known/lnurlp/${encodeURIComponent(name)}`;
+}
+
+/**
+ * Contenuto del QR per farsi pagare su un indirizzo Lightning. È un LNURL e non l'indirizzo
+ * in chiaro: lo leggono anche i portafogli più vecchi. In maiuscolo il QR è meno fitto.
+ */
+export function addressQr(address: string): string {
+  return encodeBech32('lnurl', addressUrl(address)).toUpperCase();
+}
 
 const ADDRESS_RE = /^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
@@ -69,11 +41,16 @@ const ADDRESS_RE = /^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 export function classifyInput(raw: string): PaymentInput {
   let text = raw.trim();
 
-  // QR "bitcoin:...?lightning=lnbc..." (BIP21 unificato): si usa la fattura Lightning.
-  if (/^bitcoin:/i.test(text)) {
-    const m = text.match(/[?&]lightning=([^&]+)/i);
-    if (m) return {kind: 'invoice', invoice: decodeURIComponent(m[1]).toLowerCase()};
-    return {kind: 'unknown'};
+  // QR "bitcoin:...?lightning=lnbc..." (BIP21 unificato) o link web con "?lightning=lnurl1..."
+  // (LUD-01): conta solo la parte Lightning, che può essere una fattura o un LNURL.
+  if (/^(bitcoin:|https?:\/\/)/i.test(text)) {
+    const m = text.match(/[?&]lightning=([^&#]+)/i);
+    if (!m) return {kind: 'unknown'};
+    try {
+      text = decodeURIComponent(m[1]).trim();
+    } catch {
+      return {kind: 'unknown'};
+    }
   }
 
   text = text.replace(/^lightning:/i, '');
@@ -116,6 +93,9 @@ async function getJson(url: string): Promise<any> {
     return json;
   } catch (e: any) {
     if (e?.name === 'AbortError') throw new Error('Il servizio dell’indirizzo non risponde.');
+    // Errori di rete e risposte non JSON arrivano in inglese dal sistema.
+    if (e instanceof TypeError) throw new Error('Servizio dell’indirizzo non raggiungibile. Controlla la rete e il dominio.');
+    if (e instanceof SyntaxError) throw new Error('Questo indirizzo non esiste o non accetta pagamenti Lightning.');
     throw e;
   } finally {
     clearTimeout(timer);
@@ -137,8 +117,7 @@ export async function resolveAddress(address: string): Promise<PayRequest> {
     await new Promise<void>(r => setTimeout(r, 600));
     return {address, callback: 'demo', minSat: 1, maxSat: 1_000_000, description: `Pagamento a ${address}`};
   }
-  const [name, domain] = address.split('@');
-  return resolvePayUrl(`https://${domain}/.well-known/lnurlp/${encodeURIComponent(name)}`, address);
+  return resolvePayUrl(addressUrl(address), address);
 }
 
 /** Passo 1 per un link LNURL: il destinatario mostrato è il dominio. */

@@ -10,6 +10,7 @@ const ios = {
   line: '#262626', // bordi
   fill: 'rgba(255,255,255,0.10)', // ovali dentro il vetro (Ricevi, QR)
   onFill: '#FFFFFF',
+  thumb: 'rgba(255,255,255,0.22)', // cursore dell'interruttore dei profili
   field: 'rgba(255,255,255,0.06)', // campi di testo
   hairline: 'rgba(255,255,255,0.14)',
   ripple: 'transparent',
@@ -33,6 +34,7 @@ const android: typeof ios = {
   line: '#3A302A', // outlineVariant
   fill: '#4A3A2E', // secondaryContainer: pulsanti tonali (Ricevi, QR, Chiudi)
   onFill: '#FFDCC5', // onSecondaryContainer
+  thumb: '#5A4738', // cursore dell'interruttore: un tono sopra il contenitore
   field: '#2B241F', // surfaceContainerHighest: campi pieni
   hairline: 'transparent',
   ripple: 'rgba(255,220,197,0.16)',
