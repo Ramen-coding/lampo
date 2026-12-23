@@ -88,8 +88,8 @@ Android 11 or later. Download the APK, open it and allow the install when asked:
 Lampo is not on Google Play, so Play Protect may warn you.
 
 **Coming from 0.4 or earlier?** This is a new, native app and a quarter of the size. It installs next
-to the old one: connect it, check that it works, then uninstall the old one. On Android 7 to 10, stay on
-[0.4](https://github.com/Ramen-coding/lampo/releases/tag/v0.4.0-beta).
+to the old one: connect it, check that it works, then uninstall the old one. For Android 7 to 10 there is no
+ready-made APK any more, but you can build the old app from [its source](https://github.com/Ramen-coding/lampo/tree/v0.4.0-beta).
 
 ## Install on iPhone
 
