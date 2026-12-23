@@ -6,6 +6,7 @@ import * as nwc from './nwc';
 import {NwcStore} from './nwcStore';
 import {NOT_CONNECTED, NO_ANSWER, failureText, isTransportError, nodeErrorText} from './errors';
 import {decodeBolt11} from './bolt11';
+import {HISTORY_PAGE, HistoryItem, HistoryReader, cleanDescription, invoiceDescription, newestFirst} from './history';
 
 /**
  * Unico punto di contatto con il nodo. Le schermate non sanno se dietro c'è LNC o NWC:
@@ -64,6 +65,8 @@ const NOT_FOUND_GRACE_MS = 15_000;
 const REDIAL_AFTER_MS = 60_000;
 /** Attesa massima di una risposta del nodo. */
 const RPC_TIMEOUT_MS = 20_000;
+/** Lo storico porta con sé ogni tentativo di ogni pagamento: con quelli grossi pesa. */
+const HISTORY_TIMEOUT_MS = 45_000;
 const POLL_TIMEOUT_MS = 8_000;
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -544,6 +547,108 @@ export async function checkPayment(inv: DecodedInvoice): Promise<PayResult | {ki
   if (!p) return {kind: 'failed', message: 'Il pagamento non è mai partito dal nodo. Puoi riprovare.'};
   if (p.status === 'FAILED') return {kind: 'failed', message: failureText(p.failureReason)};
   return isFinal(p) ? outcome(p) : {kind: 'unknown'};
+}
+
+/** Storico dei pagamenti del profilo attivo, una pagina per volta. */
+export function openHistory(): HistoryReader {
+  if (profile === 'nwc') return nwc.openHistory();
+  if (demoMode) return demo.openHistory();
+  return openLncHistory();
+}
+
+/**
+ * LND tiene pagamenti e fatture in due elenchi separati, ognuno dal più recente: si uniscono
+ * mostrando solo la parte già letta in entrambi, così le pagine dopo si aggiungono in fondo.
+ * Unica eccezione: una richiesta creata tempo prima e pagata dopo va al posto della sua data.
+ */
+function openLncHistory(): HistoryReader {
+  const payments: any[] = [];
+  const invoices: any[] = [];
+  const next = {payments: '0', invoices: '0'}; // da dove riprende la pagina dopo; '' = finito
+  /** Fin dove si è arrivati, in secondi. Finito l'elenco non limita più niente. */
+  const reached = (list: any[], at: string) =>
+    at === '' ? 0 : Math.min(...list.map(x => Number(x.creationDate)));
+  /** L'indice da cui riprendere: LND lo restituisce anche quando non c'è altro. */
+  const after = (page: any[], first: unknown) =>
+    page.length < HISTORY_PAGE || !Number(first) || Number(first) === 1 ? '' : String(first);
+
+  const loadPayments = async () => {
+    const res = await rpc(
+      lnd =>
+        lnd.lightning.listPayments({
+          includeIncomplete: true, // anche falliti e in corso
+          indexOffset: next.payments,
+          maxPayments: String(HISTORY_PAGE),
+          reversed: true,
+        }),
+      HISTORY_TIMEOUT_MS,
+    );
+    const page: any[] = res?.payments ?? [];
+    payments.push(...page);
+    next.payments = after(page, res?.firstIndexOffset);
+  };
+  const loadInvoices = async () => {
+    const res = await rpc(
+      lnd =>
+        lnd.lightning.listInvoices({
+          indexOffset: next.invoices,
+          numMaxInvoices: String(HISTORY_PAGE),
+          reversed: true,
+        }),
+      HISTORY_TIMEOUT_MS,
+    );
+    const page: any[] = res?.invoices ?? [];
+    invoices.push(...page);
+    next.invoices = after(page, res?.firstIndexOffset);
+  };
+
+  return async () => {
+    // Si va avanti sull'elenco arrivato meno lontano nel passato; all'inizio su tutti e due.
+    const p = payments.length || !next.payments ? reached(payments, next.payments) : Infinity;
+    const i = invoices.length || !next.invoices ? reached(invoices, next.invoices) : Infinity;
+    await Promise.all([
+      next.payments && p >= i ? loadPayments() : null,
+      next.invoices && i >= p ? loadInvoices() : null,
+    ]);
+
+    const from = Math.max(reached(payments, next.payments), reached(invoices, next.invoices));
+    // Un pagamento verso una fattura propria è un ribilanciamento dei canali, non una spesa.
+    const own = new Set(invoices.map(x => String(x.paymentRequest)).filter(Boolean));
+    const paidHere = new Set(payments.map(x => String(x.paymentRequest)).filter(Boolean));
+    const read = (x: any) => Number(x.creationDate) >= from;
+    const items = [
+      ...payments.filter(x => read(x) && !own.has(x.paymentRequest) && !isProbe(x)).map(paymentItem),
+      ...invoices.filter(x => read(x) && x.state === 'SETTLED' && !paidHere.has(x.paymentRequest)).map(invoiceItem),
+    ];
+    return {items: newestFirst(items), more: !!(next.payments || next.invoices)};
+  };
+}
+
+/** Senza fattura e non riuscito: è una prova di percorso di qualche programma del nodo. */
+const isProbe = (p: any) => !p.paymentRequest && p.status !== 'SUCCEEDED';
+
+function paymentItem(p: any): HistoryItem {
+  return {
+    id: `out:${p.paymentHash}`,
+    incoming: false,
+    amountSat: Math.ceil(Number(p.valueMsat ?? 0) / 1000) || Number(p.valueSat ?? 0),
+    feeSat: Number(p.feeSat ?? 0),
+    description: invoiceDescription(p.paymentRequest),
+    at: Number(p.creationDate) * 1000,
+    state: p.status === 'SUCCEEDED' ? 'settled' : p.status === 'FAILED' ? 'failed' : 'pending',
+  };
+}
+
+function invoiceItem(x: any): HistoryItem {
+  return {
+    id: `in:${x.addIndex}`,
+    incoming: true,
+    amountSat: Number(x.amtPaidSat ?? x.value ?? 0),
+    feeSat: null,
+    description: cleanDescription(x.memo),
+    at: (Number(x.settleDate) || Number(x.creationDate)) * 1000,
+    state: 'settled',
+  };
 }
 
 /** rHash: base64 con LNC, hex con NWC. Serve solo a ritrovare la fattura. */

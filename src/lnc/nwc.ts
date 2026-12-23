@@ -4,6 +4,7 @@ import * as nip44 from 'nostr-tools/nip44';
 import {hexToBytes} from 'nostr-tools/utils';
 import {decodeBolt11} from './bolt11';
 import {NOT_CONNECTED, NO_ANSWER, failureText, isTransportError, nodeErrorText} from './errors';
+import {HISTORY_PAGE, HistoryItem, HistoryReader, cleanDescription, invoiceDescription, newestFirst} from './history';
 import {Encryption, NwcConnection, NwcStore, cleanAddress} from './nwcStore';
 import type {CreatedInvoice, DecodedInvoice, PayResult} from './node';
 
@@ -460,14 +461,18 @@ async function lookup(c: Client, paymentHash: string): Promise<Lookup | null> {
     if (e.failure === 'refused' && (e.code === 'NOT_FOUND' || /not found/i.test(e.message))) return null;
     throw e;
   }
-  // I servizi più vecchi non mandano "state": lì vale la data di pagamento.
-  const state = String(tx.state ?? '').toLowerCase() || (tx.settled_at ? 'settled' : 'pending');
   return {
-    state: state === 'settled' || state === 'failed' || state === 'expired' ? state : 'pending',
+    state: stateOf(tx),
     incoming: tx.type === 'incoming',
     amountSat: Math.floor(Number(tx.amount ?? 0) / 1000),
     feeSat: feeOf(tx),
   };
+}
+
+/** I servizi più vecchi non mandano "state": lì vale la data di pagamento. */
+function stateOf(tx: any): Lookup['state'] {
+  const state = String(tx.state ?? '').toLowerCase() || (tx.settled_at ? 'settled' : 'pending');
+  return state === 'settled' || state === 'failed' || state === 'expired' ? state : 'pending';
 }
 
 const feeOf = (res: any): number | null =>
@@ -585,6 +590,61 @@ export async function checkPayment(inv: DecodedInvoice): Promise<PayResult | {ki
   if (tx.state === 'settled') return {kind: 'paid', feeSat: tx.feeSat};
   if (tx.state === 'failed') return {kind: 'failed', message: 'Pagamento non riuscito.'};
   return {kind: 'unknown'};
+}
+
+/** Righe per richiesta: una risposta Nostr non può superare i 64 KB, e certe righe sono lunghe. */
+const HISTORY_CHUNK = HISTORY_PAGE / 2;
+
+/**
+ * Storico dei pagamenti. `unpaid_outgoing` aggiunge anche gli invii falliti o in corso;
+ * le richieste di incasso mai pagate non interessano.
+ */
+export function openHistory(): HistoryReader {
+  const seen = new Map<string, HistoryItem>();
+  let offset = 0;
+  return async () => {
+    // Il collegamento può essere stato rifatto tra una pagina e l'altra: si usa quello di adesso.
+    const c = client;
+    if (!c) throw new Error(NOT_CONNECTED);
+    const chunk = (from: number) =>
+      c.request('list_transactions', {limit: HISTORY_CHUNK, offset: from, unpaid_outgoing: true});
+    let chunks: any[];
+    try {
+      chunks = await Promise.all([chunk(offset), chunk(offset + HISTORY_CHUNK)]);
+    } catch (e: any) {
+      if (/RESTRICTED|NOT_IMPLEMENTED/.test(e.code)) {
+        throw new Error('Questo collegamento NWC non lascia leggere lo storico: va attivato il permesso nel tuo servizio.');
+      }
+      throw e.failure ? new Error(errorText(e)) : e;
+    }
+    const txs: any[] = chunks.flatMap(res => res?.transactions ?? []);
+    offset += txs.length;
+    for (const tx of txs) {
+      const item = historyItem(tx);
+      // Con un pagamento nuovo tra una pagina e l'altra l'elenco scorre: i doppioni si uniscono.
+      if (item) seen.set(item.id, item);
+    }
+    return {items: newestFirst([...seen.values()]), more: txs.length >= HISTORY_PAGE};
+  };
+}
+
+function historyItem(tx: any): HistoryItem | null {
+  const incoming = tx?.type === 'incoming';
+  const raw = stateOf(tx);
+  if (incoming && raw !== 'settled') return null;
+  const sat = Number(tx.amount ?? 0) / 1000;
+  return {
+    // L'hash da solo non basta: una fattura fallita e poi riprovata è lo stesso hash con due
+    // esiti, e un pagamento a se stessi compare sia in uscita sia in entrata.
+    id: `${incoming ? 'in' : 'out'}:${tx.payment_hash}:${tx.created_at}`,
+    incoming,
+    amountSat: incoming ? Math.floor(sat) : Math.ceil(sat),
+    feeSat: feeOf(tx),
+    description:
+      cleanDescription(tx.description) || cleanDescription(tx.metadata?.comment) || invoiceDescription(tx.invoice),
+    at: Number(tx.settled_at || tx.created_at || 0) * 1000,
+    state: raw === 'expired' ? 'incomplete' : raw,
+  };
 }
 
 const EXPIRY_S = 3600;

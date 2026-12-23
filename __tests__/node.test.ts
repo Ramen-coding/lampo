@@ -6,7 +6,13 @@ import type {DecodedInvoice} from '../src/lnc/node';
 
 const mockHandlers: Record<string, Set<(e: any) => void>> = {};
 const mockLnd = {
-  lightning: {channelBalance: jest.fn(), lookupInvoice: jest.fn(), decodePayReq: jest.fn()},
+  lightning: {
+    channelBalance: jest.fn(),
+    lookupInvoice: jest.fn(),
+    decodePayReq: jest.fn(),
+    listPayments: jest.fn(),
+    listInvoices: jest.fn(),
+  },
   router: {sendPaymentV2: jest.fn(), trackPaymentV2: jest.fn()},
 };
 const mockClient = {up: false, connects: 0, status: 'Not Connected', autoUp: true};
@@ -247,4 +253,106 @@ test('passando a NWC il tentativo LNC in corso si ferma; tornando si riapre il c
   mockLnd.lightning.channelBalance.mockResolvedValue({localBalance: {sat: '42'}});
   await node.connect(store);
   expect(await node.getBalanceSat()).toBe(42);
+});
+
+describe('storico', () => {
+  const pay = (at: number, extra = {}) => ({
+    paymentHash: `h${at}`,
+    paymentRequest: `lnbc${at}`,
+    creationDate: String(at),
+    valueMsat: '1000500',
+    feeSat: '2',
+    status: 'SUCCEEDED',
+    ...extra,
+  });
+  const invoice = (at: number, extra = {}) => ({
+    addIndex: String(at),
+    paymentRequest: `lnbcrt${at}`,
+    creationDate: String(at),
+    settleDate: String(at + 5),
+    amtPaidSat: '700',
+    memo: 'cena',
+    state: 'SETTLED',
+    ...extra,
+  });
+  /** Come LND: dal più recente, `max` per volta, ripartendo da prima dell'indice dato. */
+  const pages = (all: any[], name: string) => async (req: any) => {
+    const max = Number(req.maxPayments ?? req.numMaxInvoices);
+    const end = Number(req.indexOffset) ? Number(req.indexOffset) - 1 : all.length;
+    const from = Math.max(0, end - max);
+    return {[name]: all.slice(from, end), firstIndexOffset: String(end > 0 ? from + 1 : 0)};
+  };
+  const serve = (payments: any[], invoices: any[]) => {
+    mockLnd.lightning.listPayments.mockImplementation(pages(payments, 'payments'));
+    mockLnd.lightning.listInvoices.mockImplementation(pages(invoices, 'invoices'));
+  };
+
+  test('unisce inviati e ricevuti dal più recente, con i falliti e quelli in corso', async () => {
+    serve(
+      [
+        pay(100),
+        pay(300, {status: 'FAILED', feeSat: '0'}),
+        pay(500, {status: 'IN_FLIGHT'}),
+        pay(600, {paymentRequest: '', status: 'FAILED'}), // prova di percorso: non è un pagamento
+      ],
+      [invoice(200), invoice(400, {state: 'OPEN'}), invoice(450, {state: 'CANCELED'})],
+    );
+    const page = await node.openHistory()();
+    expect(page.more).toBe(false);
+    expect(page.items.map(i => [i.id, i.state])).toEqual([
+      ['out:h500', 'pending'],
+      ['out:h300', 'failed'],
+      ['in:200', 'settled'],
+      ['out:h100', 'settled'],
+    ]);
+    expect(page.items[2]).toEqual({
+      id: 'in:200',
+      incoming: true,
+      amountSat: 700,
+      feeSat: null,
+      description: 'cena',
+      at: 205_000,
+      state: 'settled',
+    });
+    expect(page.items[3]).toMatchObject({incoming: false, amountSat: 1001, feeSat: 2, at: 100_000});
+    expect(mockLnd.lightning.listPayments).toHaveBeenCalledWith(
+      expect.objectContaining({includeIncomplete: true, reversed: true}),
+    );
+  });
+
+  test('un ribilanciamento dei canali non è né un invio né un incasso', async () => {
+    serve([pay(100), pay(200, {paymentRequest: 'mia'})], [invoice(199, {paymentRequest: 'mia'})]);
+    expect((await node.openHistory()()).items.map(i => i.id)).toEqual(['out:h100']);
+  });
+
+  test('pagina dopo pagina: niente si ripete, niente manca e l\'ordine è quello delle date', async () => {
+    // Molti invii recenti e molti incassi vecchi: i due elenchi vanno avanti a velocità diverse.
+    serve(
+      Array.from({length: 65}, (_, i) => pay(1000 + i * 10)),
+      Array.from({length: 50}, (_, i) => invoice(500 + i * 13)),
+    );
+    const read = node.openHistory();
+    let before: string[] = [];
+    let page = await read();
+    for (let i = 0; i < 20; i++) {
+      const ids = page.items.map(x => x.id);
+      expect(ids.filter(id => before.includes(id))).toEqual(before); // quelle già viste restano
+      const dates = page.items.map(x => x.at);
+      expect(dates).toEqual([...dates].sort((a, b) => b - a));
+      expect(new Set(ids).size).toBe(ids.length);
+      before = ids;
+      if (!page.more) break;
+      page = await read();
+    }
+    expect(page.more).toBe(false);
+    expect(before).toHaveLength(115);
+  });
+
+  test('un errore a metà si può riprovare senza perdere pezzi', async () => {
+    serve([pay(100)], [invoice(200)]);
+    const read = node.openHistory();
+    mockLnd.lightning.listInvoices.mockRejectedValueOnce(new Error('rpc error: code = Unknown desc = permission denied'));
+    await expect(read()).rejects.toThrow('non ha il permesso');
+    expect((await read()).items.map(i => i.id)).toEqual(['in:200', 'out:h100']);
+  });
 });

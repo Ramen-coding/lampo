@@ -475,3 +475,83 @@ test('scollegando, chi aspettava una risposta si ferma', async () => {
   expect((await p).error).toMatch(/non collegato/);
   await expect(nwc.getBalanceSat()).rejects.toThrow(/non collegato/);
 });
+
+describe('storico', () => {
+  const tx = (n: number, extra = {}) => ({
+    type: 'outgoing',
+    state: 'settled',
+    payment_hash: `h${n}`,
+    description: `n. ${n}`,
+    amount: 1_500_000,
+    fees_paid: 10_000,
+    created_at: 1000 + n,
+    settled_at: 1000 + n,
+    ...extra,
+  });
+  const serve = (all: any[]) => {
+    world.handlers.list_transactions = ({limit, offset}) => ({
+      result: {transactions: all.slice(offset, offset + limit), total_count: all.length},
+    });
+  };
+
+  test('riusciti, falliti e in corso; mai le richieste non pagate', async () => {
+    await pairUp();
+    serve([
+      tx(5, {type: 'incoming', amount: 2_100_999, fees_paid: 0}),
+      tx(4, {state: 'failed', settled_at: null}),
+      tx(3, {state: 'pending', settled_at: null, description: '[["text/plain","zap"]]'}),
+      tx(2, {state: 'expired', settled_at: null}),
+      tx(1, {type: 'incoming', state: 'expired', settled_at: null}),
+      tx(0, {state: undefined, amount: 1_500_001}), // servizio vecchio, senza "state"
+    ]);
+    const {value} = await settle(nwc.openHistory()(), 1000);
+    expect(world.asked.map(a => a.params)).toEqual([
+      {limit: 10, offset: 0, unpaid_outgoing: true},
+      {limit: 10, offset: 10, unpaid_outgoing: true},
+    ]);
+    expect(value!.more).toBe(false);
+    expect(value!.items.map(i => [i.incoming, i.amountSat, i.state, i.description])).toEqual([
+      [true, 2100, 'settled', 'n. 5'],
+      [false, 1500, 'failed', 'n. 4'],
+      [false, 1500, 'pending', ''],
+      [false, 1500, 'incomplete', 'n. 2'],
+      [false, 1501, 'settled', 'n. 0'],
+    ]);
+    expect(value!.items[4]).toMatchObject({feeSat: 10, at: 1_000_000});
+  });
+
+  test('fattura fallita e poi riprovata: si vedono tutti e due i tentativi, ognuno col suo esito', async () => {
+    await pairUp();
+    serve([tx(9, {payment_hash: 'x'}), tx(8, {payment_hash: 'x', state: 'failed', settled_at: null})]);
+    const {value} = await settle(nwc.openHistory()(), 1000);
+    expect(value!.items.map(i => i.state)).toEqual(['settled', 'failed']);
+  });
+
+  test('una pagina per volta; un pagamento nuovo nel frattempo non crea doppioni', async () => {
+    await pairUp();
+    const all = Array.from({length: 45}, (_, i) => tx(45 - i));
+    serve(all);
+    const read = nwc.openHistory();
+    expect((await settle(read(), 1000)).value).toMatchObject({more: true, items: {length: 20}});
+    all.unshift(tx(46));
+    await settle(read(), 1000);
+    const {value} = await settle(read(), 1000);
+    expect(value!.more).toBe(false);
+    const ids = value!.items.map(i => i.id);
+    expect(ids).toHaveLength(45);
+    expect(new Set(ids).size).toBe(45);
+  });
+
+  test('senza il permesso lo dice in modo chiaro', async () => {
+    await pairUp();
+    world.handlers.list_transactions = () => ({error: {code: 'RESTRICTED', message: 'no'}});
+    expect((await settle(nwc.openHistory()(), 1000)).error).toMatch('non lascia leggere lo storico');
+  });
+
+  test('servizio muto o non collegato: un errore, non un\'attesa infinita', async () => {
+    expect((await settle(nwc.openHistory()(), 10)).error).toMatch('non collegato');
+    await pairUp();
+    world.handlers.list_transactions = () => null;
+    expect((await settle(nwc.openHistory()(), 60_000)).error).toBeTruthy();
+  });
+});

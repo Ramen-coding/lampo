@@ -17,6 +17,7 @@ import {PairScreen} from './src/screens/PairScreen';
 import {HomeScreen} from './src/screens/HomeScreen';
 import {SendScreen} from './src/screens/SendScreen';
 import {ReceiveScreen} from './src/screens/ReceiveScreen';
+import {HistoryScreen} from './src/screens/HistoryScreen';
 import {LockScreen} from './src/screens/LockScreen';
 import {isExpectedExit} from './src/lockGuard';
 
@@ -28,6 +29,7 @@ type Routes = {
   home: undefined;
   send: undefined;
   receive: undefined;
+  history: undefined;
 };
 
 const Stack = createNativeStackNavigator<Routes>();
@@ -427,6 +429,7 @@ export default function App() {
                         onPullRefresh={ensureConnected}
                         onSend={() => navigation.navigate('send')}
                         onReceive={() => navigation.navigate('receive')}
+                        onHistory={() => navigation.navigate('history')}
                         onSwitch={switchProfile}
                         onUnpair={unpair}
                       />
@@ -453,6 +456,13 @@ export default function App() {
                         onClose={() => navigation.goBack()}
                         onReceived={refreshBalance}
                       />
+                    </Safe>
+                  )}
+                </Stack.Screen>
+                <Stack.Screen name="history" options={formScreen}>
+                  {({navigation}) => (
+                    <Safe>
+                      <HistoryScreen profile={profile} link={link} onClose={() => navigation.goBack()} />
                     </Safe>
                   )}
                 </Stack.Screen>

@@ -55,6 +55,7 @@ async function renderHome(profile: 'lnc' | 'nwc' = 'lnc', address = '') {
         onPullRefresh={async () => {}}
         onSend={noop}
         onReceive={noop}
+        onHistory={noop}
         onUnpair={noop}
       />,
     );

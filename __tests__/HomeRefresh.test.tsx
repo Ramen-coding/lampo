@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import {RefreshControl, Text} from 'react-native';
+import {RefreshControl, StyleSheet, Text} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {HomeScreen} from '../src/screens/HomeScreen';
 
@@ -34,6 +34,7 @@ async function renderHome(props: Partial<React.ComponentProps<typeof HomeScreen>
         onPullRefresh={async () => {}}
         onSend={noop}
         onReceive={noop}
+        onHistory={noop}
         onUnpair={noop}
         {...props}
       />,
@@ -128,5 +129,20 @@ test('toccando la bolla del saldo: sat, poi euro, poi nascosto senza unità', as
   expect(bubble().props.accessibilityLabel).toBe('Saldo nascosto');
   // Nascosto: solo gli asterischi, la bolla si accorcia.
   expect(texts()).toEqual(['******']);
+  await ReactTestRenderer.act(async () => tree.unmount());
+});
+
+test('toccando il saldo la cifra non passa mai da opacità zero: su iOS poteva restarci (bolla vuota)', async () => {
+  const onRefresh = jest.fn();
+  const tree = await renderHome({onRefresh});
+  const button = () => tree.root.findAll(n => /^Saldo/.test(n.props.accessibilityLabel ?? '') && n.props.onPress)[0];
+  for (const label of ['Saldo in sat', 'Saldo in euro', 'Saldo nascosto', 'Saldo in sat']) {
+    expect(button().props.accessibilityLabel).toBe(label);
+    const styles = button().findAll(n => n.props.style !== undefined && typeof n.props.style !== 'function');
+    expect(styles.length).toBeGreaterThan(0);
+    styles.forEach(n => expect(StyleSheet.flatten(n.props.style)).not.toHaveProperty('opacity'));
+    await ReactTestRenderer.act(async () => button().props.onPress());
+  }
+  expect(onRefresh).toHaveBeenCalledTimes(4);
   await ReactTestRenderer.act(async () => tree.unmount());
 });

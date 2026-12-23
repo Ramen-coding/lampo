@@ -2,11 +2,29 @@
  * Nodo fittizio per vedere l'app senza un nodo vero (solo in sviluppo).
  * Stessa forma delle funzioni di node.ts; i dati sono inventati e restano in memoria.
  */
+import type {HistoryItem, HistoryReader} from './history';
 import type {CreatedInvoice, DecodedInvoice, PayResult} from './node';
 
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 let balanceSat = 1_234_567;
+
+const ago = (minutes: number) => Date.now() - minutes * 60_000;
+const past = (incoming: boolean, amountSat: number, description: string, at: number, state: HistoryItem['state'] = 'settled') =>
+  ({id: `${at}-${amountSat}`, incoming, amountSat, feeSat: incoming ? null : Math.ceil(amountSat * 0.0003), description, at, state});
+const history: HistoryItem[] = [
+  past(false, 21_000, 'Caffè e cornetto', ago(25)),
+  past(true, 150_000, 'Cena di sabato', ago(180)),
+  past(false, 2_000_000, 'Hardware wallet', ago(60 * 26), 'failed'),
+  past(false, 320_000, '', ago(60 * 50)),
+];
+
+export function openHistory(): HistoryReader {
+  return async () => {
+    await wait(500);
+    return {items: history, more: false};
+  };
+}
 
 export async function connect() {
   await wait(1500); // simula l'handshake LNC
@@ -32,13 +50,14 @@ export async function decodeInvoice(paymentRequest: string): Promise<DecodedInvo
   };
 }
 
-export async function payInvoice(_inv: DecodedInvoice, amountSat: number): Promise<PayResult> {
+export async function payInvoice(inv: DecodedInvoice, amountSat: number): Promise<PayResult> {
   await wait(2000);
   const feeSat = Math.max(1, Math.round(amountSat * 0.0003));
   if (amountSat + feeSat > balanceSat) {
     throw new Error('Saldo insufficiente nei canali.');
   }
   balanceSat -= amountSat + feeSat;
+  history.unshift({...past(false, amountSat, inv.description, Date.now()), feeSat});
   return {kind: 'paid', feeSat};
 }
 
@@ -56,6 +75,7 @@ export function watchInvoice(inv: CreatedInvoice, onSettled: (sat: number) => vo
   const amount = Number(inv.paymentRequest.match(/^lnbc(\d+)n/)?.[1] ?? 0);
   const timer = setTimeout(() => {
     balanceSat += amount;
+    history.unshift(past(true, amount, '', Date.now()));
     onSettled(amount);
   }, 6000);
   return () => clearTimeout(timer);

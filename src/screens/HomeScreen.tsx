@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  Animated,
   LayoutAnimation,
   RefreshControl,
   ScrollView,
@@ -12,6 +11,8 @@ import {
 } from 'react-native';
 import {
   ArrowIcon,
+  ChipButton,
+  HistoryIcon,
   LinkState,
   ProfileSwitch,
   QrIcon,
@@ -51,13 +52,15 @@ type Props = {
   onPullRefresh: () => Promise<void>;
   onSend: () => void;
   onReceive: () => void;
+  /** Apre lo storico dei pagamenti. */
+  onHistory: () => void;
   /** Passa all'altro profilo. */
   onSwitch: () => void;
   onUnpair: () => void;
 };
 
 /** Durate brevi: l'app deve sembrare immediata. */
-const MORPH_MS = 160; // la bolla del saldo cambia forma e la cifra nuova compare
+const MORPH_MS = 160; // la bolla del saldo cambia forma
 const COUNT_MS = 320; // la cifra scorre al nuovo saldo
 const REFRESH_MIN_MS = 350; // tempo minimo della rotellina
 
@@ -91,13 +94,12 @@ export function HomeScreen(p: Props) {
     }
   }, [unit, p.balanceSat]);
 
-  // La cifra nuova compare con una dissolvenza breve dentro la bolla.
-  const fade = useRef(new Animated.Value(1)).current;
-
   function cycleUnit() {
     if (unit === null) return;
     const next = nextUnit(unit);
-    // La bolla si allarga o si stringe attorno alla nuova cifra.
+    // La bolla si allarga o si stringe attorno alla nuova cifra. È l'unica animazione: con una
+    // dissolvenza sulla cifra, LayoutAnimation a fine corsa poteva rimetterla a opacità zero
+    // (bolla vuota), e più spesso quando il saldo aggiornato arrivava durante l'animazione.
     LayoutAnimation.configureNext({
       duration: MORPH_MS,
       update: { type: LayoutAnimation.Types.easeInEaseOut },
@@ -106,12 +108,6 @@ export function HomeScreen(p: Props) {
     writeUnit(next);
     if (next === 'eur') fetchPrice().then(setPrice);
     p.onRefresh();
-    fade.setValue(0);
-    Animated.timing(fade, {
-      toValue: 1,
-      duration: MORPH_MS,
-      useNativeDriver: true,
-    }).start();
   }
 
   // Font il più grande possibile perché "1.000.000" stia in una riga dentro la bolla.
@@ -278,6 +274,12 @@ export function HomeScreen(p: Props) {
       >
         <View style={s.top}>
           <StatusPill state={p.link} profile={p.profile} />
+          <ChipButton
+            small
+            label="Storico dei pagamenti"
+            icon={<HistoryIcon color={colors.onFill} />}
+            onPress={p.onHistory}
+          />
           <ProfileSwitch
             profile={p.profile}
             onPress={p.onSwitch}
@@ -299,11 +301,11 @@ export function HomeScreen(p: Props) {
               style={({ pressed }) => [s.balance, pressed && s.pressed]}
             >
               <Glass interactive style={s.bubble}>
-                {/* La dissolvenza è sul contenuto, mai sul vetro (vedi Glass). */}
-                <Animated.View style={[s.amount, { opacity: fade }]}>
+                <View style={s.amount}>
                   <Text
                     style={[
                       type.balance,
+                      s.figure,
                       {
                         maxWidth: amountWidth,
                         fontSize: balanceSize,
@@ -329,7 +331,7 @@ export function HomeScreen(p: Props) {
                       {caption}
                     </Text>
                   ) : null}
-                </Animated.View>
+                </View>
               </Glass>
             </Tap>
           )}
@@ -467,6 +469,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 24 - BUBBLE_MARGIN,
   },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -480,6 +483,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   amount: { alignItems: 'center' },
+  figure: { textAlign: 'center' }, // al centro anche mentre la bolla cambia larghezza
   caption: { fontSize: 17, fontWeight: '500', color: colors.muted },
   note: { height: 32, justifyContent: 'flex-end' },
   // Bolla alta 72 con raggio 36; dentro, ovali alti 56 con raggio 28: curve concentriche.

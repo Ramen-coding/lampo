@@ -7,7 +7,7 @@ node through [Lightning Node Connect](https://docs.lightning.engineering/lightni
 (LNC). No open ports, no Tor, no VPN, no custodian. For everyday payments it can also use a
 [Nostr Wallet Connect](https://nwc.dev) (NWC) wallet such as Alby Hub, one tap away.
 
-It is **not a node manager**. It does three things: show your balance, send and receive.
+It is **not a node manager**. It shows your balance and recent payments, sends and receives.
 For channels and everything else, use your node's own tools.
 
 <p align="center">
@@ -31,7 +31,7 @@ key, so Play Protect may warn you.
 ## Use it
 
 1. In Lightning Terminal, create an LNC session. Pick **Custom** and allow only what Lampo
-   needs: read balance, create invoices, send payments.
+   needs: read balance and activity, create invoices, send payments.
 2. Open Lampo and scan the session QR, or paste the 10-word pairing phrase.
 3. Done. From now on the app opens with Face ID, fingerprint or your phone passcode.
 
@@ -45,6 +45,9 @@ key, so Play Protect may warn you.
   its QR is there from the start: people can pay you without a new invoice every time.
 - **Balance:** tap it to switch between sats and euros. Pull the home screen down to
   refresh it: if the node does not answer, Lampo reconnects on the spot.
+- **History:** the clock button at the top lists recent payments, sent and received, and
+  marks the ones that failed or are still in progress. It is read from your node or wallet
+  each time; nothing is stored on the phone.
 
 The interface is in Italian for now.
 
@@ -55,8 +58,9 @@ The switch at the top right of the home screen moves between two independent pro
 - **Node icon, LNC:** your node, directly. No fee cap, good for larger payments.
 - **Bolt icon, NWC:** a wallet service connected over Nostr. It connects almost instantly.
   In your service (for example Alby Hub) create a connection for Lampo, then scan its QR or
-  paste the `nostr+walletconnect://` code. Allow reading the balance, creating and looking up
-  invoices and sending payments, and set a spending limit you are comfortable with.
+  paste the `nostr+walletconnect://` code. Allow reading the balance and the transaction
+  history, creating and looking up invoices and sending payments, and set a spending limit you
+  are comfortable with.
 
 Lampo reopens on the last profile you used. Opening the app and switching to a connected
 profile both ask for Face ID, fingerprint or passcode. Press and hold the switch to disconnect

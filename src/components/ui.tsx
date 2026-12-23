@@ -226,9 +226,11 @@ export function StatusLine({state, profile}: {state: LinkState; profile: Profile
 /** Profilo in uso e stato del nodo dentro una pillola di vetro (in alto nella Home). */
 export function StatusPill({state, profile}: {state: LinkState; profile: Profile}) {
   return (
-    <Glass style={[s.pill, s.status]} accessibilityLabel={STATUS[state].label(profile)}>
+    <Glass style={[s.pill, s.status, s.shrink]} accessibilityLabel={STATUS[state].label(profile)}>
       <StatusDot state={state} />
-      <Text style={s.pillText}>{STATUS[state].label(profile)}</Text>
+      <Text style={[s.pillText, s.shrink]} numberOfLines={1}>
+        {STATUS[state].label(profile)}
+      </Text>
     </Glass>
   );
 }
@@ -280,8 +282,10 @@ const s = StyleSheet.create({
   thumb: {position: 'absolute', left: 3, top: 3, width: SEGMENT, height: 30, borderRadius: 15, backgroundColor: colors.thumb},
   pillText: {fontSize: 15, fontWeight: '500', color: colors.text},
   status: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  shrink: {flexShrink: 1}, // schermi stretti: si accorcia il testo, non si esce dal bordo
   dot: {width: 8, height: 8, borderRadius: 4},
   chip: {width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center'},
+  chipSmall: {width: 36, height: 36, borderRadius: 18}, // alto come le pillole
   amountInput: {color: colors.text, textAlign: 'center', alignSelf: 'stretch', padding: 0, textAlignVertical: 'center'},
   stage: {flex: 1, alignSelf: 'stretch'},
   stageTop: {flex: 2, justifyContent: 'flex-end'},
@@ -392,6 +396,21 @@ export function NodeIcon({size = 18, color = colors.text}: {size?: number; color
   );
 }
 
+/** Orologio con la freccia all'indietro: lo storico dei pagamenti. */
+export function HistoryIcon({size = 18, color = colors.text}: {size?: number; color?: string}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4.5 8.2A8.5 8.5 0 1 1 3.5 12M4 3.8v4.7h4.7M12 7.5V12l3.2 2"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 /** Icona QR (tre mirini + moduli), disegnata in SVG per restare nitida. */
 export function QrIcon({size = 26, color = colors.text}: {size?: number; color?: string}) {
   const finder = (x: number, y: number) => (
@@ -448,22 +467,25 @@ export function ChipButton({
   icon,
   onPress,
   disabled,
+  small,
 }: {
   label: string;
   icon: React.ReactNode;
   onPress: () => void;
   disabled?: boolean;
+  /** Alto quanto le pillole: per la riga in alto nella Home. */
+  small?: boolean;
 }) {
   return (
     <Tap
-      radius={26}
+      radius={small ? 18 : 26}
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
-      hitSlop={6}
+      hitSlop={small ? 10 : 6}
       style={({pressed}) => [pressed && s.pressed, disabled && s.dimmed]}>
-      <Glass interactive style={[s.chip, isAndroid && s.tonal]}>
+      <Glass interactive style={[s.chip, small && s.chipSmall, isAndroid && s.tonal]}>
         {icon}
       </Glass>
     </Tap>
