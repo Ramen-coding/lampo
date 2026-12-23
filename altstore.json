@@ -1,0 +1,43 @@
+{
+  "name": "Lampo",
+  "subtitle": "Pay with your own Lightning node, from your pocket.",
+  "iconURL": "https://raw.githubusercontent.com/Ramen-coding/lampo/main/assets/icon-1024.png",
+  "headerURL": "https://raw.githubusercontent.com/Ramen-coding/lampo/main/docs/lampo-hero.png",
+  "website": "https://github.com/Ramen-coding/lampo",
+  "tintColor": "#F7931A",
+  "apps": [
+    {
+      "name": "Lampo",
+      "bundleIdentifier": "io.github.ramencoding.lampo",
+      "developerName": "Ramen",
+      "subtitle": "A small remote for your own Lightning node.",
+      "localizedDescription": "Lampo shows the balance and recent payments of your own Lightning node, sends and receives.\n\nTwo profiles, one switch:\n• NWC (Nostr Wallet Connect), through a wallet service such as Alby Hub, for every day.\n• LNC (Lightning Node Connect), straight to your LND node, for larger amounts.\n\nThe interface is in Italian. Beta: use it with amounts you are comfortable with.",
+      "iconURL": "https://raw.githubusercontent.com/Ramen-coding/lampo/main/assets/icon-1024.png",
+      "tintColor": "#F7931A",
+      "category": "utilities",
+      "screenshots": [
+        "https://raw.githubusercontent.com/Ramen-coding/lampo/main/docs/screens/ios-nwc.png",
+        "https://raw.githubusercontent.com/Ramen-coding/lampo/main/docs/screens/ios-lnc.png"
+      ],
+      "versions": [
+        {
+          "version": "1.2",
+          "buildVersion": "3",
+          "date": "2026-12-23",
+          "localizedDescription": "NWC next to LNC, payment history, your Lightning Address as a QR.",
+          "downloadURL": "https://github.com/Ramen-coding/lampo/releases/download/v0.5.0-beta/Lampo-ios-unsigned.ipa",
+          "size": 20743477,
+          "minOSVersion": "15.1"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Serve per leggere i QR delle fatture Lightning",
+          "NSFaceIDUsageDescription": "Serve per sbloccare l'app e proteggere il tuo nodo"
+        }
+      }
+    }
+  ],
+  "news": []
+}

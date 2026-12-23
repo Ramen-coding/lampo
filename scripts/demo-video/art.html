@@ -1,0 +1,64 @@
+<!doctype html><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0}
+:root{--o:#f7931a;--k:#0d0a07;--d:#d97a0b}
+html,body{height:100%;overflow:hidden}
+body{font-family:-apple-system,system-ui,sans-serif;color:var(--k);background:transparent}
+.art{position:absolute;inset:0;background:var(--o);overflow:hidden}
+.bolt{position:absolute;fill:var(--d);opacity:.55}
+h1{font-weight:800;letter-spacing:-.034em;line-height:1}
+.phone{position:absolute;background:#000;border-radius:78px;box-shadow:0 0 0 2px #3b3632,0 0 0 13px #0a0908,0 0 0 15px #4a433d,0 40px 70px -20px rgba(60,28,0,.65)}
+.phone img{display:block;width:100%;border-radius:inherit}
+.phone.a{border-radius:46px;box-shadow:0 0 0 2px #2d2a27,0 0 0 11px #0a0908,0 0 0 13px #57504a,0 40px 70px -20px rgba(60,28,0,.65)}
+.isl{position:absolute;left:50%;top:1.65%;width:30%;height:4.1%;transform:translateX(-50%);background:#000;border-radius:99px}
+/* demo */
+.brand{position:absolute;left:96px;top:76px;font-size:34px;font-weight:750;letter-spacing:-.02em;display:flex;gap:14px;align-items:center}
+.cap{position:absolute;left:96px;top:214px;width:830px}
+.cap h1{font-size:92px}.cap p{font-size:37px;line-height:1.32;margin-top:30px;max-width:760px;font-weight:500;letter-spacing:-.012em}
+.ways{position:absolute;left:96px;bottom:84px;width:800px;display:grid;gap:16px}
+.way{display:grid;grid-template-columns:112px 1fr;align-items:center;border-radius:28px;padding:24px 30px;font-size:27px;font-weight:600;letter-spacing:-.01em;border:2px solid rgba(13,10,7,.28);color:rgba(13,10,7,.5)}
+.way b{font-size:32px;font-weight:800;letter-spacing:-.02em}
+.way.on{background:var(--k);color:#fff;border-color:var(--k)}.way.on b{color:var(--o)}
+.hop{display:flex;align-items:center;gap:14px;white-space:nowrap}.hop i{flex:1;height:3px;border-radius:3px;background:currentColor;opacity:.35;min-width:20px}
+.way.on .hop i{background:var(--o);opacity:1}
+/* copertina */
+.hero h1{position:absolute;left:104px;top:130px;font-size:190px}
+.hero p{position:absolute;left:112px;top:350px;font-size:47px;line-height:1.24;font-weight:600;letter-spacing:-.022em;width:600px}
+.hero .tags{position:absolute;left:112px;top:580px;display:flex;gap:14px;font-size:27px;font-weight:700}
+.hero .tags span{background:var(--k);color:#fff;border-radius:99px;padding:14px 26px}
+/* le due strade */
+.lane{position:absolute;left:64px;right:64px;background:var(--k);color:#fff;border-radius:44px;padding:42px 48px}
+.lane h2{font-size:54px;letter-spacing:-.035em;font-weight:800;line-height:1.05}.lane h2 em{font-style:normal;color:var(--o)}
+.lane .sub{font-size:28px;color:#cdbfb3;margin-top:10px;font-weight:500}
+.flow{display:grid;grid-template-columns:250px 1fr 300px 1fr 330px;align-items:center;margin-top:34px}
+.box{border-radius:26px;padding:22px 24px;background:#241c15;min-height:132px;display:flex;flex-direction:column;justify-content:center}
+.box b{font-size:31px;letter-spacing:-.02em;line-height:1.12}.box small{font-size:23px;color:#cdbfb3;margin-top:7px;line-height:1.25;font-weight:500}
+.box.end{background:var(--o);color:var(--k)}.box.end small{color:#3a2204;font-weight:600}
+.wire{height:4px;background:var(--o);margin:0 10px;border-radius:4px;position:relative}
+.wire:before,.wire:after{content:"";position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:var(--o);transform:translateY(-50%)}.wire:before{left:-4px}.wire:after{right:-4px}
+.wire span{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:21px;font-weight:600;color:#f6c48c;line-height:1.15}
+</style><body><script>
+const B='M601 139 420 371h92l-36 109h24l146-190h-93z';
+const bolt=(l,t,w)=>`<svg class="bolt" style="left:${l}px;top:${t}px" width="${w}" viewBox="415 135 235 350"><path d="${B}"/></svg>`;
+const mark=s=>`<svg width="${s*.67}" height="${s}" viewBox="415 135 235 350"><path fill="#0d0a07" d="${B}"/></svg>`;
+const caps=[
+ ['nwc','NWC, for every day','Lampo talks to your own wallet service, such as Alby Hub, over Nostr. It is ready almost at once.'],
+ ['nwc','Pay in three taps','Scan or paste an invoice, a Lightning Address or an LNURL. The fee is shown at the end.'],
+ ['nwc','See what moved','Sent, received and failed payments, read live from your wallet and never stored on the phone.'],
+ ['nwc','Share your address','One tap shows your Lightning Address as a QR. No new invoice every time.'],
+ ['lnc','One switch, then Face ID','Two separate profiles, one home screen. Lampo reopens on the last one you used.'],
+ ['lnc','LNC, for bigger amounts','A direct line to your own LND node, which gets up to 5 minutes and 128 parts to find a route.'],
+];
+const way=(id,on,name,a,b)=>`<div class="way ${id===on?'on':''}"><b>${name}</b><div class="hop">Phone<i></i>${a}<i></i>${b}</div></div>`;
+const h=location.hash.slice(1); let html='';
+if(/^s\d/.test(h)){const [w,t,p]=caps[+h[1]];
+ html=`<div class="art">${bolt(620,-150,820)}<div class="brand">${mark(48)}Lampo</div><div class="cap"><h1>${t}</h1><p>${p}</p></div>
+ <div class="ways">${way('nwc',w,'NWC','Nostr relay','Alby Hub')}${way('lnc',w,'LNC','Mailbox','Your LND node')}</div>
+ <div class="phone" style="left:1088px;top:64px;width:401px;height:872px;border-radius:62px"></div></div>`}
+if(h==='hero')html=`<div class="art hero">${bolt(560,-190,900)}<h1>Lampo</h1><p>Pay with your own Lightning node, from your pocket.</p><div class="tags"><span>NWC</span><span>LNC</span><span>iOS</span><span>Android</span></div>
+ <div class="phone a" style="left:1176px;top:128px;width:344px"><img src="../../docs/screens/android-history.png"></div><div class="phone" style="left:776px;top:54px;width:352px;border-radius:55px"><img src="../../docs/screens/ios-nwc.png"><div class="isl"></div></div></div>`;
+if(h==='ways'){const lane=(top,t,sub,x)=>`<div class="lane" style="top:${top}px"><h2>${t}</h2><div class="sub">${sub}</div><div class="flow">${x}</div></div>`;
+ const box=(b,s,e='')=>`<div class="box ${e}"><b>${b}</b><small>${s}</small></div>`, wire=t=>`<div class="wire"><span>${t}</span></div>`;
+ html=`<div class="art">${lane(56,'<em>NWC</em> goes through a wallet service','Nostr Wallet Connect. For everyday payments, within a limit you set.',box('Lampo','holds a revocable key')+wire('encrypted<br>message')+box('Nostr relay','passes it on, can’t read it')+wire('encrypted<br>message')+box('Wallet service','Alby Hub or similar: checks the limit, then pays','end'))}
+ ${lane(480,'<em>LNC</em> goes straight to your node','Lightning Node Connect. For bigger amounts, or when the service is down.',box('Lampo','holds the session keys')+wire('encrypted<br>tunnel')+box('Mailbox server','passes it on, can’t read it')+wire('encrypted<br>tunnel')+box('Your LND node','reached through Lightning Terminal','end'))}</div>`}
+document.body.innerHTML=html;
+</script>

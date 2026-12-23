@@ -1,14 +1,23 @@
-# Demo video
+# README pictures and demo
 
-`docs/lampo-demo.mp4` and `docs/lampo-demo.gif` are rendered from `demo.html`, an animated
-mock-up of the app screens (same colours, texts and layout as `src/`). It uses made-up data,
-like the in-app demo node.
-
-To render it again after changing the UI (needs Playwright with Chromium, and ffmpeg):
+`art.html` draws the pictures: open it with `#hero`, `#ways` or one of the demo scenes, `#s0` to `#s5`.
+The demo is a recording of the real iOS app in the simulator, with made-up money, placed inside those scenes.
+You need a Mac with Google Chrome, Node 22 or later and Xcode.
 
 ```bash
-node scripts/demo-video/record.js docs/lampo-demo.mp4
-ffmpeg -i docs/lampo-demo.mp4 -vf "fps=15,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" docs/lampo-demo.gif
+cd scripts/demo-video
+node shot.mjs art.html 1600 820 1 ../../docs/lampo-hero.png:#hero
+node shot.mjs art.html 1600 900 1 ../../docs/nwc-lnc.png:#ways
 ```
 
-`AT=5,18 node scripts/demo-video/record.js` saves single frames to the temp folder instead, for a quick check.
+For the demo, record the simulator with `xcrun simctl io booted recordVideo film.mov`, then:
+
+```bash
+mkdir -p /tmp/scenes
+node shot.mjs art.html 1600 1000 1 $(for i in 0 1 2 3 4 5; do echo "/tmp/scenes/s$i.png:#s$i"; done)
+swiftc -O compose.swift -o /tmp/compose
+/tmp/compose film.mov marks.json touches.json /tmp/scenes ../../docs/lampo-demo.mp4 ../../docs/lampo-demo.gif
+```
+
+`marks.json` lists when each scene and tap starts, `[{"name": "scene0", "t": 0}, …, {"name": "end", "t": 39}]`.
+`touches.json` says where each tap falls on the screen, from 0 to 1: `{"balance": [0.5, 0.497]}`.
