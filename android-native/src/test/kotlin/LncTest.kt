@@ -28,6 +28,7 @@ class LncTest {
     private class Engine : LncEngine {
         val opened = mutableListOf<String>()
         val closed = mutableListOf<String>()
+        val remotes = mutableListOf<String>()
         val up = mutableSetOf<String>()
         val asked = mutableListOf<Pair<String, JSONObject>>()
         var works = true
@@ -37,7 +38,7 @@ class LncTest {
         /** Risposta del nodo per ogni comando; null: silenzio. */
         var answer: (String, JSONObject) -> String? = { _, _ -> null }
 
-        override fun open(id: String, keys: LncKeys) { opened += id; if (works) up += id }
+        override fun open(id: String, keys: LncKeys) { opened += id; remotes += keys.remote; if (works) up += id }
         override fun isOpen(id: String) = id in up
         override fun status(id: String) = state
         override fun close(id: String) { closed += id; up -= id }
@@ -81,6 +82,13 @@ class LncTest {
         val code = Base64.getEncoder().withoutPadding().encodeToString("$ten||casa.it:443".toByteArray())
         val linked = parsePhrase("https://terminal.lightning.engineering#/connect/pair/$code")!!
         assertEquals(listOf(ten, "casa.it:443"), listOf(linked.phrase, linked.host))
+        // Il QR vero di Lightning Terminal ha un terzo campo, il tipo di sessione: non fa parte dell'indirizzo.
+        for (type in listOf("Admin", "Read-Only", "LiT UI Password", "Custom")) {
+            val qr = Base64.getEncoder().encodeToString("$ten||mailbox.terminal.lightning.today:443||$type".toByteArray())
+            val scanned = parsePhrase("https://terminal.lightning.engineering#/connect/pair/$qr")!!
+            assertEquals(listOf(ten, "mailbox.terminal.lightning.today:443"), listOf(scanned.phrase, scanned.host))
+        }
+        assertEquals("mailbox.terminal.lightning.today:443", parsePhrase("$ten||||Admin")!!.host)
         for (bad in listOf("", "uno due tre", "$ten undici", "nostr+walletconnect://abc", "https://x/pair/%%%")) assertNull(bad, parsePhrase(bad))
     }
 
@@ -141,11 +149,35 @@ class LncTest {
         assertEquals(engine.opened.first(), engine.closed.single())
     }
 
-    @Test fun `sessione non trovata - subito se è nuova, dopo un po' se era già abbinata`() = test {
+    @Test fun `sessione nuova - se il nodo la apre un attimo dopo il QR, ci si collega lo stesso`() = test {
+        engine.works = false
+        engine.state = "Session Not Found"
+        engine.answer = { _, _ -> """{"local_balance":{"sat":"5"}}""" }
+        val scanned = async { client(paired = false).balance(6_000) }
+        advanceTimeBy(3_000)
+        assertTrue(scanned.isActive)
+        engine.up += engine.opened.last()
+        assertEquals(5L, scanned.await())
+        assertTrue(currentTime < 3_200) // appena pronto, si usa
+    }
+
+    @Test fun `abbinamento caduto a metà - si riprende con le chiavi già scambiate`() = test {
+        val keys = LncKeys("a b", "host")
+        val client = Lnc(keys, engine, StandardTestDispatcher(testScheduler)) { 1_700_000_000_000 + currentTime }
+        assertNotNull(runCatching { client.balance(6_000) }.exceptionOrNull()) // il nodo accetta la frase, poi tace
+        keys.local = "11"
+        keys.remote = "22"
+        client.close()
+        engine.answer = { _, _ -> """{"local_balance":{"sat":"8"}}""" }
+        assertEquals(8L, client.balance(6_000))
+        assertEquals(listOf("", "22"), engine.remotes)
+    }
+
+    @Test fun `sessione non trovata - dopo pochi secondi se è nuova, più tardi se era già abbinata`() = test {
         engine.works = false
         engine.state = "Session Not Found"
         assertTrue(runCatching { client(paired = false).balance(6_000) }.exceptionOrNull() is Unreachable)
-        assertTrue(currentTime < 1_000)
+        assertTrue(currentTime in 5_000..5_500)
         val waiting = async { runCatching { client().balance(6_000) }.getOrNull() }
         advanceTimeBy(8_000)
         assertTrue(waiting.isActive)

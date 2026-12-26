@@ -25,17 +25,20 @@ class LncKeys(val phrase: String, val host: String, @Volatile var local: String 
     fun toJson(): JSONObject = JSONObject().put("phrase", phrase).put("host", host).put("local", local).put("remote", remote)
 }
 
-/** La frase di 10 parole, anche con "||mailbox:porta" in coda, o il link del QR di Lightning Terminal che la contiene. */
+/** La frase di 10 parole, anche con "||mailbox:porta" in coda, o il link del QR di Lightning Terminal: "frase||mailbox:porta||tipo di sessione". */
 fun parsePhrase(raw: String): LncKeys? {
     val linked = urlDecode(raw.trim().substringAfterLast("/pair/", "").split('?', '#', '&')[0]).replace('-', '+').replace('_', '/')
     val plain = if (linked.isEmpty()) raw else runCatching { String(Base64.getDecoder().decode(linked)) }.getOrNull() ?: return null
-    val phrase = plain.substringBefore("||").lowercase().replace(Regex("[^a-z]+"), " ").trim()
+    val parts = plain.split("||")
+    val phrase = parts[0].lowercase().replace(Regex("[^a-z]+"), " ").trim()
     if (phrase.split(' ').size != 10) return null
-    return LncKeys(phrase, plain.substringAfter("||", "").trim().ifEmpty { "mailbox.terminal.lightning.today:443" })
+    return LncKeys(phrase, parts.getOrElse(1) { "" }.trim().ifEmpty { "mailbox.terminal.lightning.today:443" })
 }
 
 /** Il motore LNC ufficiale di Lightning Labs. */
 interface LncEngine {
+    /** Lo carica in memoria in anticipo: la prima volta ci mette un po'. */
+    fun warm() {}
     fun open(id: String, keys: LncKeys)
     fun isOpen(id: String): Boolean
     fun status(id: String): String
@@ -45,6 +48,8 @@ interface LncEngine {
 
 /** È scritto in Go e pesa 40 MB, ma entra in memoria solo alla prima chiamata: chi usa NWC non lo tocca mai. */
 object GoEngine : LncEngine {
+    override fun warm() = Mobile.initLNC("warm", "critical")
+
     override fun open(id: String, keys: LncKeys) {
         Mobile.initLNC(id, "critical") // da "info" in giù scriverebbe fatture e importi nel log di sistema
         Mobile.registerLocalPrivCreateCallback(id) { keys.local = it }
@@ -121,9 +126,10 @@ class Lnc(val keys: LncKeys, private val engine: LncEngine = GoEngine, private v
         @Volatile var wanted = true
         private val before = closing
         val dial = scope.async {
-            withTimeoutOrNull(3_000) { before?.join() } // due aperti insieme si contenderebbero il nodo
+            // Due aperti insieme si contenderebbero il nodo. Una chiusura vera dura un attimo; se dura di più il filo è già morto.
+            withTimeoutOrNull(1_500) { before?.join() }
             engine.open(id, keys)
-            while (!engine.isOpen(id)) delay(if (wanted) 200 else 2_000)
+            while (!engine.isOpen(id)) delay(if (!wanted) 2_000 else if (clock() - since < 10_000) 50 else 200)
             synchronized(this@Lnc) { if (!wanted) engine.close(id) } // riuscito quando non serviva più
         }
         val isUsable get() = if (dial.isCompleted) runCatching { engine.isOpen(id) }.getOrDefault(false) else clock() - since < 60_000
@@ -146,8 +152,9 @@ class Lnc(val keys: LncKeys, private val engine: LncEngine = GoEngine, private v
     /** Il collegamento pronto all'uso, aperto se serve. */
     private suspend fun ready(): String {
         val from = clock()
-        // Già abbinato: "sessione non trovata" può essere passeggero, finché il nodo non riapre la sua parte.
-        val grace = if (keys.remote.isEmpty()) 0 else 15_000
+        // "Sessione non trovata" può essere passeggero, finché il nodo non apre la sua parte: il motore riprova ogni 2 secondi.
+        // Vale anche per una sessione appena creata, che con il QR si inquadra subito.
+        val grace = if (keys.remote.isEmpty()) 5_000 else 15_000
         val link = current()
         while (!link.dial.isCompleted) {
             val status = runCatching { engine.status(link.id) }.getOrDefault("")

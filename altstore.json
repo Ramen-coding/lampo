@@ -25,7 +25,7 @@
           "buildVersion": "3",
           "date": "2026-12-23",
           "localizedDescription": "NWC next to LNC, payment history, your Lightning Address as a QR.",
-          "downloadURL": "https://github.com/Ramen-coding/lampo/releases/download/v0.5.0-beta/Lampo-ios-unsigned.ipa",
+          "downloadURL": "https://github.com/Ramen-coding/lampo/releases/download/v0.5.1-beta/Lampo-ios-unsigned.ipa",
           "size": 20743477,
           "minOSVersion": "15.1"
         }

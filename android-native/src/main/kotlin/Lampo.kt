@@ -2,6 +2,8 @@ package io.github.ramencoding.lampo
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.compose.runtime.getValue
@@ -71,12 +73,16 @@ sealed interface Receive {
     data object Expired : Receive
 }
 
-/** Uscendo per un attimo (a copiare una fattura) LNC resta aperto: riagganciare il nodo costa qualche secondo, i relay un istante. */
-private const val REST_MS = 60_000L
+/** Uscendo per un attimo (a copiare una fattura, o sull'altro profilo) LNC resta aperto: riagganciare il nodo costa qualche secondo, i relay un istante. */
+private const val REST_S = 60
+
+/** Dopo 8 secondi di silenzio il nodo chiude: se Android ha congelato l'app più a lungo, quel collegamento è morto anche se sembra aperto. */
+private const val FROZEN_MS = 8_000L
 
 /** Lo stato dell'app. Vive più a lungo delle schermate: un pagamento prosegue anche chiudendo Invia. */
 class Lampo(app: Application) : AndroidViewModel(app) {
     private val vault = Vault(app)
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val disk = Dispatchers.IO.limitedParallelism(1) // una scrittura alla volta, in ordine
     private var saved = JSONObject()
     private val wallets = mutableMapOf<Profile, Wallet>()
@@ -85,6 +91,8 @@ class Lampo(app: Application) : AndroidViewModel(app) {
     private var pages: suspend () -> List<Tx>? = { null }
     private var refreshing: Job? = null
     private var resting: Job? = null
+    private var beat = 0L // l'ultimo istante in cui LNC, a riposo, era di sicuro vivo; 0 se è stato chiuso
+    private var half: Lnc? = null // abbinamento non arrivato in fondo
     private var leftAt = 0L // 0 se l'app è sullo schermo
 
     var ready by mutableStateOf(false); private set
@@ -109,7 +117,15 @@ class Lampo(app: Application) : AndroidViewModel(app) {
     /** Testo arrivato da un link aperto in un'altra app. */
     var inbox by mutableStateOf<String?>(null)
 
+    /** Torna la rete: ci si ricollega subito, senza aspettare il prossimo giro. */
+    private val online = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            viewModelScope.launch { if (paired && leftAt == 0L && net == Net.OFFLINE && send !is Send.Paying) refresh() }
+        }
+    }
+
     init {
+        connectivity.registerDefaultNetworkCallback(online)
         viewModelScope.launch {
             saved = withContext(disk) { vault.load() }
             if (!saved.isNull("eur")) eur = saved.getDouble("eur")
@@ -143,7 +159,7 @@ class Lampo(app: Application) : AndroidViewModel(app) {
     /** Mette in uso un profilo: subito il suo ultimo saldo, poi il collegamento. L'altro si stacca ma resta abbinato. */
     fun use(next: Profile) {
         refreshing?.cancel()
-        wallet?.close()
+        wallet?.let(::rest)
         (send as? Send.Unknown)?.let { unresolved[profile] = it } // l'esito in sospeso si ritrova tornando di qua
         profile = next
         wallet = wallets[next]
@@ -156,7 +172,11 @@ class Lampo(app: Application) : AndroidViewModel(app) {
         send = unresolved.remove(next) ?: Send.Input()
         receive = Receive.Input()
         screen = Screen.HOME
-        if (!paired) return
+        if (next == Profile.LNC) resume()
+        if (!paired) {
+            if (next == Profile.LNC) viewModelScope.launch(Dispatchers.IO) { runCatching { GoEngine.warm() } } // pronto prima che arrivi la frase
+            return
+        }
         save("profile" to next.name)
         refresh() // subito, mentre il telefono riconosce il dito
     }
@@ -166,16 +186,19 @@ class Lampo(app: Application) : AndroidViewModel(app) {
         val client = if (profile == Profile.NWC) {
             Nwc(parseNwc(code) ?: throw AppError("Questo non sembra un codice Nostr Wallet Connect: deve iniziare con “nostr+walletconnect”."), null)
         } else {
-            Lnc(parsePhrase(code) ?: throw AppError("Questa non sembra una frase di abbinamento LNC: servono 10 parole."))
+            val keys = parsePhrase(code) ?: throw AppError("Questa non sembra una frase di abbinamento LNC: servono 10 parole.")
+            // La frase vale una volta sola: se il nodo l'ha già accettata ma poi il filo è caduto, si riprende con le stesse chiavi.
+            half?.takeIf { it.keys.phrase == keys.phrase && it.keys.host == keys.host } ?: Lnc(keys).also { half = it }
         }
-        try {
+        val fresh = try {
             client.balance(15_000)
         } catch (e: Exception) {
             client.close()
             throw e
         }
-        if (client is Nwc) save("uri" to client.link.uri, "nip44" to client.nip44)
-        if (client is Lnc) save("lnc" to client.keys.toJson())
+        if (client is Nwc) save("uri" to client.link.uri, "nip44" to client.nip44, "sat" to fresh, "at" to now())
+        if (client is Lnc) save("lnc" to client.keys.toJson().put("sat", fresh).put("at", now()))
+        half = null
         locked = false // appena collegato: chi lo ha fatto è già davanti all'app
         add(profile, client)
         use(profile)
@@ -203,25 +226,45 @@ class Lampo(app: Application) : AndroidViewModel(app) {
         leftAt = now()
         if (send is Send.Paying) return
         refreshing?.cancel()
-        val client = wallet
-        val rest = if (profile == Profile.LNC) REST_MS else 0
-        resting = viewModelScope.launch {
-            delay(rest)
-            client?.close()
-        }
+        wallet?.let(::rest)
     }
 
     fun wake() {
-        resting?.cancel()
-        // Android può congelare l'app prima che chiuda: dopo un po' quel collegamento è morto anche se sembra aperto.
-        if (profile == Profile.LNC && leftAt > 0 && now() - leftAt > REST_MS && send !is Send.Paying) {
-            wallet?.close()
-            net = Net.CONNECTING
-        }
+        if (profile == Profile.LNC && leftAt > 0 && send !is Send.Paying) resume()
         leftAt = 0
     }
 
-    override fun onCleared() = wallets.values.forEach(Wallet::close)
+    /** Si lascia un portafoglio: LNC resta aperto ancora un minuto, se il telefono lo tiene vivo. */
+    private fun rest(client: Wallet) {
+        if (client !is Lnc) return client.close()
+        resting?.cancel()
+        beat = now()
+        resting = viewModelScope.launch {
+            var left = REST_S
+            while (left-- > 0) {
+                delay(1_000)
+                if (now() - beat > FROZEN_MS) break
+                beat = now()
+            }
+            beat = 0
+            client.close()
+        }
+    }
+
+    /** Si torna su LNC: se è rimasto vivo si continua da lì, altrimenti si riapre subito, senza aspettare una risposta che non arriverà. */
+    private fun resume() {
+        if (resting == null) return
+        resting?.cancel()
+        resting = null
+        if (now() - beat <= FROZEN_MS) return
+        wallets[Profile.LNC]?.close()
+        net = Net.CONNECTING
+    }
+
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(online)
+        wallets.values.forEach(Wallet::close)
+    }
 
     /** Rilegge il saldo: "collegato" si dice solo dopo una risposta. Se non arriva, si rifà il collegamento una volta. */
     fun refresh(): Job = refreshing?.takeIf { it.isActive } ?: viewModelScope.launch {
