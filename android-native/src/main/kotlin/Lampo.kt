@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +53,8 @@ class Vault(context: Context) {
 }
 
 enum class Net { CONNECTING, ONLINE, OFFLINE }
-enum class Screen { HOME, SEND, RECEIVE, HISTORY }
+/** La Home con la pillola, oppure ciò in cui la pillola si è aperta. */
+enum class Screen(val title: String = "", val icon: ImageVector? = null) { HOME, SEND("Invia", OUT), RECEIVE("Ricevi", IN), QR("Il mio QR", QR_CODE), HISTORY("Pagamenti", CLOCK) }
 enum class Show { SAT, EUR, HIDDEN }
 
 sealed interface Send {
@@ -312,6 +314,9 @@ class Lampo(app: Application) : AndroidViewModel(app) {
         save("hidden" to (unit == Show.HIDDEN))
     }
 
+    /** Un importo da scrivere nell'unità in cui si sta guardando il saldo. */
+    fun newAmount() = Amount(euro = unit == Show.EUR && eur != null)
+
     // ---------- Invia ----------
 
     fun openSend() {
@@ -372,6 +377,12 @@ class Lampo(app: Application) : AndroidViewModel(app) {
     fun openReceive() {
         if (receive !is Receive.Waiting) receive = Receive.Input()
         screen = Screen.RECEIVE
+    }
+
+    /** Il pannello è rientrato del tutto: la prossima volta si riparte da capo, a meno che la richiesta non stia ancora arrivando. */
+    fun closed() {
+        val now = receive
+        if (now !is Receive.Input || !now.busy) receive = Receive.Input()
     }
 
     fun request(amount: Long, memo: String) {

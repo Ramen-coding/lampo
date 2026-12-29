@@ -66,7 +66,7 @@ profile both ask for Face ID, fingerprint or your phone passcode.
 
 - **Pay** an invoice, a Lightning Address (`name@domain`) or an LNURL, scanned or pasted. On LNC,
   **Pagamento grosso** gives your node up to 5 minutes to find a route.
-- **Receive** with a QR for the amount you type.
+- **Receive** with a QR for the amount you type. On Android you can type it in sats or euros: tap it to switch.
 - **Your Lightning Address as a QR**, if your NWC connection includes one: people can pay you
   without a new invoice every time. On iPhone you can also keep any QR image of your own there.
 - **History** of recent payments, read from your node or wallet each time and never stored on the phone.

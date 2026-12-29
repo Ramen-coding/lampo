@@ -16,6 +16,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
+import androidx.camera.viewfinder.core.ImplementationMode
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -103,7 +104,7 @@ fun Scanner(modifier: Modifier = Modifier, onScan: (String) -> Unit) {
     }
 
     Box(modifier.clip(SHAPE).background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
-        surface?.let { CameraXViewfinder(it, Modifier.matchParentSize()) }
+        surface?.let { CameraXViewfinder(it, Modifier.matchParentSize(), ImplementationMode.EMBEDDED) } // si muove e si ritaglia insieme alla bolla
         if (!allowed) Text("Per inquadrare un QR serve il permesso della fotocamera.", Modifier.padding(32.dp))
     }
 }
